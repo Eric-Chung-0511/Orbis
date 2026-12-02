@@ -1,0 +1,941 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "dc-va-ashburn-aws",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -77.4875,
+          39.0438
+        ]
+      },
+      "properties": {
+        "id": "dc-va-ashburn-aws",
+        "title": "AWS US-East-1 Ashburn Core Campus",
+        "countryCode": "US",
+        "city": "Ashburn",
+        "stateOrRegion": "Virginia",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "aws",
+          "tier-iv",
+          "virginia"
+        ],
+        "markdownNote": "Flagship Northern Virginia hyperscale availability zone cluster anchoring East Coast cloud traffic.",
+        "images": [],
+        "attributes": {
+          "operator": "AWS",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2012
+        },
+        "metrics": {
+          "powerMW": 480,
+          "facilityCount": 12
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-va-ashburn-equinix",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -77.4565,
+          39.0165
+        ]
+      },
+      "properties": {
+        "id": "dc-va-ashburn-equinix",
+        "title": "Equinix DC11-DC21 Ashburn IBX Campus",
+        "countryCode": "US",
+        "city": "Ashburn",
+        "stateOrRegion": "Virginia",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "equinix",
+          "tier-iv",
+          "virginia"
+        ],
+        "markdownNote": "Dense network interconnection exchange campus serving major transatlantic fiber routes.",
+        "images": [],
+        "attributes": {
+          "operator": "Equinix",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2013
+        },
+        "metrics": {
+          "powerMW": 265,
+          "facilityCount": 9
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-va-manassas-digital",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -77.5289,
+          38.7509
+        ]
+      },
+      "properties": {
+        "id": "dc-va-manassas-digital",
+        "title": "Digital Realty Manassas Innovation Park",
+        "countryCode": "US",
+        "city": "Manassas",
+        "stateOrRegion": "Virginia",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "digital-realty",
+          "tier-iii",
+          "virginia"
+        ],
+        "markdownNote": "High-density wholesale colocation campus expanding liquid-cooled AI compute halls.",
+        "images": [],
+        "attributes": {
+          "operator": "Digital Realty",
+          "tier": "Tier III",
+          "operationalStatus": "Expanding",
+          "commissionedYear": 2015
+        },
+        "metrics": {
+          "powerMW": 210,
+          "facilityCount": 5
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-va-boydton-microsoft",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -78.3875,
+          36.6676
+        ]
+      },
+      "properties": {
+        "id": "dc-va-boydton-microsoft",
+        "title": "Microsoft Azure Boydton Mega Campus",
+        "countryCode": "US",
+        "city": "Boydton",
+        "stateOrRegion": "Virginia",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "microsoft",
+          "tier-iv",
+          "virginia"
+        ],
+        "markdownNote": "Southern Virginia Azure cloud region supporting large-scale AI training clusters.",
+        "images": [],
+        "attributes": {
+          "operator": "Microsoft",
+          "tier": "Tier IV",
+          "operationalStatus": "Expanding",
+          "commissionedYear": 2018
+        },
+        "metrics": {
+          "powerMW": 340,
+          "facilityCount": 7
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-tx-dallas-equinix",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -96.8197,
+          32.8012
+        ]
+      },
+      "properties": {
+        "id": "dc-tx-dallas-equinix",
+        "title": "Equinix Infomart Dallas Hub (DA1-DA11)",
+        "countryCode": "US",
+        "city": "Dallas",
+        "stateOrRegion": "Texas",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "equinix",
+          "tier-iii",
+          "texas"
+        ],
+        "markdownNote": "Central US carrier hotel and interconnection core linking South Central metro networks.",
+        "images": [],
+        "attributes": {
+          "operator": "Equinix",
+          "tier": "Tier III",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2014
+        },
+        "metrics": {
+          "powerMW": 145,
+          "facilityCount": 6
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-tx-fortworth-meta",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -97.2725,
+          32.9875
+        ]
+      },
+      "properties": {
+        "id": "dc-tx-fortworth-meta",
+        "title": "Meta Fort Worth Hyperscale Campus",
+        "countryCode": "US",
+        "city": "Fort Worth",
+        "stateOrRegion": "Texas",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "meta",
+          "tier-iv",
+          "texas"
+        ],
+        "markdownNote": "100% renewable-matched hyperscale campus powered by West Texas wind generation.",
+        "images": [],
+        "attributes": {
+          "operator": "Meta",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2017
+        },
+        "metrics": {
+          "powerMW": 280,
+          "facilityCount": 5
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-tx-richardson-digital",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -96.7098,
+          32.9786
+        ]
+      },
+      "properties": {
+        "id": "dc-tx-richardson-digital",
+        "title": "Digital Realty Richardson Tech Corridor",
+        "countryCode": "US",
+        "city": "Dallas",
+        "stateOrRegion": "Texas",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "digital-realty",
+          "tier-iii",
+          "texas"
+        ],
+        "markdownNote": "Enterprise & cloud colocation campus located along the North Dallas Telecom Corridor.",
+        "images": [],
+        "attributes": {
+          "operator": "Digital Realty",
+          "tier": "Tier III",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2016
+        },
+        "metrics": {
+          "powerMW": 175,
+          "facilityCount": 4
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-tx-sanantonio-microsoft",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -98.6512,
+          29.4391
+        ]
+      },
+      "properties": {
+        "id": "dc-tx-sanantonio-microsoft",
+        "title": "Microsoft Azure South Central Campus",
+        "countryCode": "US",
+        "city": "San Antonio",
+        "stateOrRegion": "Texas",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "microsoft",
+          "tier-iv",
+          "texas"
+        ],
+        "markdownNote": "Multi-building Azure South Central region campus with dedicated substation capacity.",
+        "images": [],
+        "attributes": {
+          "operator": "Microsoft",
+          "tier": "Tier IV",
+          "operationalStatus": "Expanding",
+          "commissionedYear": 2019
+        },
+        "metrics": {
+          "powerMW": 230,
+          "facilityCount": 6
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-ca-santaclara-equinix",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -121.9552,
+          37.3861
+        ]
+      },
+      "properties": {
+        "id": "dc-ca-santaclara-equinix",
+        "title": "Equinix Silicon Valley SV1-SV11 Cluster",
+        "countryCode": "US",
+        "city": "Santa Clara",
+        "stateOrRegion": "California",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "equinix",
+          "tier-iii",
+          "california"
+        ],
+        "markdownNote": "Low-latency Silicon Valley interconnection hub backed by Silicon Valley Power municipal utility.",
+        "images": [],
+        "attributes": {
+          "operator": "Equinix",
+          "tier": "Tier III",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2012
+        },
+        "metrics": {
+          "powerMW": 190,
+          "facilityCount": 8
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-ca-santaclara-digital",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -121.9718,
+          37.3728
+        ]
+      },
+      "properties": {
+        "id": "dc-ca-santaclara-digital",
+        "title": "Digital Realty Santa Clara Campus",
+        "countryCode": "US",
+        "city": "Santa Clara",
+        "stateOrRegion": "California",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "digital-realty",
+          "tier-iii",
+          "california"
+        ],
+        "markdownNote": "Core Bay Area colocation campus serving AI labs, semiconductor EDA, and SaaS workloads.",
+        "images": [],
+        "attributes": {
+          "operator": "Digital Realty",
+          "tier": "Tier III",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2015
+        },
+        "metrics": {
+          "powerMW": 160,
+          "facilityCount": 6
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-ca-losangeles-equinix",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -118.3965,
+          33.9192
+        ]
+      },
+      "properties": {
+        "id": "dc-ca-losangeles-equinix",
+        "title": "Equinix LA4 El Segundo Gateway",
+        "countryCode": "US",
+        "city": "Los Angeles",
+        "stateOrRegion": "California",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "equinix",
+          "tier-iii",
+          "california"
+        ],
+        "markdownNote": "Trans-Pacific subsea cable landing gateway connecting Asia-Pacific traffic into Southern California.",
+        "images": [],
+        "attributes": {
+          "operator": "Equinix",
+          "tier": "Tier III",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2014
+        },
+        "metrics": {
+          "powerMW": 95,
+          "facilityCount": 3
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-or-hillsboro-digital",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -122.9271,
+          45.5428
+        ]
+      },
+      "properties": {
+        "id": "dc-or-hillsboro-digital",
+        "title": "Digital Realty Hillsboro Pacific Hub",
+        "countryCode": "US",
+        "city": "Hillsboro",
+        "stateOrRegion": "Oregon",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "digital-realty",
+          "tier-iii",
+          "oregon"
+        ],
+        "markdownNote": "Pacific Northwest subsea cable hub with competitive hydro power and free-air cooling.",
+        "images": [],
+        "attributes": {
+          "operator": "Digital Realty",
+          "tier": "Tier III",
+          "operationalStatus": "Expanding",
+          "commissionedYear": 2020
+        },
+        "metrics": {
+          "powerMW": 185,
+          "facilityCount": 4
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-or-thedalles-google",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -121.1787,
+          45.6015
+        ]
+      },
+      "properties": {
+        "id": "dc-or-thedalles-google",
+        "title": "Google The Dalles Columbia River Campus",
+        "countryCode": "US",
+        "city": "The Dalles",
+        "stateOrRegion": "Oregon",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "google",
+          "tier-iv",
+          "oregon"
+        ],
+        "markdownNote": "Hydroelectric-powered flagship Google Cloud & TPU infrastructure campus along the Columbia River.",
+        "images": [],
+        "attributes": {
+          "operator": "Google",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2013
+        },
+        "metrics": {
+          "powerMW": 310,
+          "facilityCount": 4
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-or-prineville-meta",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -120.8588,
+          44.2877
+        ]
+      },
+      "properties": {
+        "id": "dc-or-prineville-meta",
+        "title": "Meta Prineville High-Desert Campus",
+        "countryCode": "US",
+        "city": "Prineville",
+        "stateOrRegion": "Oregon",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "meta",
+          "tier-iv",
+          "oregon"
+        ],
+        "markdownNote": "Open Compute Project showcase campus leveraging dry high-desert evaporative cooling.",
+        "images": [],
+        "attributes": {
+          "operator": "Meta",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2016
+        },
+        "metrics": {
+          "powerMW": 260,
+          "facilityCount": 5
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-or-boardman-aws",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -119.7006,
+          45.8399
+        ]
+      },
+      "properties": {
+        "id": "dc-or-boardman-aws",
+        "title": "AWS US-West-2 Boardman Cluster",
+        "countryCode": "US",
+        "city": "Boardman",
+        "stateOrRegion": "Oregon",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "aws",
+          "tier-iv",
+          "oregon"
+        ],
+        "markdownNote": "Primary West Coast AWS cloud compute cluster with massive regional fiber backbone.",
+        "images": [],
+        "attributes": {
+          "operator": "AWS",
+          "tier": "Tier IV",
+          "operationalStatus": "Expanding",
+          "commissionedYear": 2021
+        },
+        "metrics": {
+          "powerMW": 360,
+          "facilityCount": 8
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-az-phoenix-digital",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -112.1856,
+          33.4384
+        ]
+      },
+      "properties": {
+        "id": "dc-az-phoenix-digital",
+        "title": "Digital Realty Phoenix West Campus",
+        "countryCode": "US",
+        "city": "Phoenix",
+        "stateOrRegion": "Arizona",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "digital-realty",
+          "tier-iii",
+          "arizona"
+        ],
+        "markdownNote": "Low-seismic-risk Southwest colocation hub serving California overflow and enterprise DR.",
+        "images": [],
+        "attributes": {
+          "operator": "Digital Realty",
+          "tier": "Tier III",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2018
+        },
+        "metrics": {
+          "powerMW": 155,
+          "facilityCount": 4
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-az-mesa-meta",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -111.6376,
+          33.3214
+        ]
+      },
+      "properties": {
+        "id": "dc-az-mesa-meta",
+        "title": "Meta Mesa AI-Optimized Campus",
+        "countryCode": "US",
+        "city": "Mesa",
+        "stateOrRegion": "Arizona",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "meta",
+          "tier-iv",
+          "arizona"
+        ],
+        "markdownNote": "Next-generation AI training campus designed for closed-loop water efficiency in desert climate.",
+        "images": [],
+        "attributes": {
+          "operator": "Meta",
+          "tier": "Tier IV",
+          "operationalStatus": "Expanding",
+          "commissionedYear": 2023
+        },
+        "metrics": {
+          "powerMW": 240,
+          "facilityCount": 4
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-az-goodyear-microsoft",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -112.3911,
+          33.4182
+        ]
+      },
+      "properties": {
+        "id": "dc-az-goodyear-microsoft",
+        "title": "Microsoft Azure West US 3 Goodyear",
+        "countryCode": "US",
+        "city": "Phoenix",
+        "stateOrRegion": "Arizona",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "microsoft",
+          "tier-iv",
+          "arizona"
+        ],
+        "markdownNote": "Solar-backed Azure West US 3 regional hub serving Southwest enterprise cloud workloads.",
+        "images": [],
+        "attributes": {
+          "operator": "Microsoft",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2022
+        },
+        "metrics": {
+          "powerMW": 220,
+          "facilityCount": 5
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-il-chicago-equinix",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -87.9703,
+          42.0039
+        ]
+      },
+      "properties": {
+        "id": "dc-il-chicago-equinix",
+        "title": "Equinix CH1-CH4 Elk Grove & Downtown Hub",
+        "countryCode": "US",
+        "city": "Chicago",
+        "stateOrRegion": "Illinois",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "equinix",
+          "tier-iv",
+          "illinois"
+        ],
+        "markdownNote": "Ultra-low-latency Midwest financial trading and enterprise cloud interconnection hub.",
+        "images": [],
+        "attributes": {
+          "operator": "Equinix",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2015
+        },
+        "metrics": {
+          "powerMW": 170,
+          "facilityCount": 5
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-il-chicago-digital",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -87.8789,
+          41.9353
+        ]
+      },
+      "properties": {
+        "id": "dc-il-chicago-digital",
+        "title": "Digital Realty Franklin Park Campus",
+        "countryCode": "US",
+        "city": "Chicago",
+        "stateOrRegion": "Illinois",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "digital-realty",
+          "tier-iii",
+          "illinois"
+        ],
+        "markdownNote": "Wholesale Midwest colocation campus near O'Hare utility corridor.",
+        "images": [],
+        "attributes": {
+          "operator": "Digital Realty",
+          "tier": "Tier III",
+          "operationalStatus": "Expanding",
+          "commissionedYear": 2019
+        },
+        "metrics": {
+          "powerMW": 140,
+          "facilityCount": 4
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-ga-atlanta-google",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -84.6363,
+          33.7488
+        ]
+      },
+      "properties": {
+        "id": "dc-ga-atlanta-google",
+        "title": "Google Douglas County Atlanta Campus",
+        "countryCode": "US",
+        "city": "Atlanta",
+        "stateOrRegion": "Georgia",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "google",
+          "tier-iv",
+          "georgia"
+        ],
+        "markdownNote": "Major Southeast Google Cloud hub featuring advanced recycled-water cooling plant.",
+        "images": [],
+        "attributes": {
+          "operator": "Google",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2020
+        },
+        "metrics": {
+          "powerMW": 235,
+          "facilityCount": 4
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-ga-atlanta-equinix",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -84.388,
+          33.758
+        ]
+      },
+      "properties": {
+        "id": "dc-ga-atlanta-equinix",
+        "title": "Equinix AT1-AT4 Downtown Metro Hub",
+        "countryCode": "US",
+        "city": "Atlanta",
+        "stateOrRegion": "Georgia",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "equinix",
+          "tier-iii",
+          "georgia"
+        ],
+        "markdownNote": "Southeast telecommunications crossroads hosting major enterprise and media CDNs.",
+        "images": [],
+        "attributes": {
+          "operator": "Equinix",
+          "tier": "Tier III",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2017
+        },
+        "metrics": {
+          "powerMW": 115,
+          "facilityCount": 4
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-oh-newalbany-aws",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -82.8088,
+          40.0812
+        ]
+      },
+      "properties": {
+        "id": "dc-oh-newalbany-aws",
+        "title": "AWS US-East-2 New Albany Silicon Heartland",
+        "countryCode": "US",
+        "city": "Columbus",
+        "stateOrRegion": "Ohio",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "aws",
+          "tier-iv",
+          "ohio"
+        ],
+        "markdownNote": "Fast-growing Midwest hyperscale hub backed by abundant transmission grid capacity.",
+        "images": [],
+        "attributes": {
+          "operator": "AWS",
+          "tier": "Tier IV",
+          "operationalStatus": "Expanding",
+          "commissionedYear": 2024
+        },
+        "metrics": {
+          "powerMW": 325,
+          "facilityCount": 7
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "dc-ia-councilbluffs-google",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -95.8608,
+          41.2121
+        ]
+      },
+      "properties": {
+        "id": "dc-ia-councilbluffs-google",
+        "title": "Google Council Bluffs Heartland Campus",
+        "countryCode": "US",
+        "city": "Council Bluffs",
+        "stateOrRegion": "Iowa",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "google",
+          "tier-iv",
+          "iowa"
+        ],
+        "markdownNote": "Central US flagship Google Cloud region paired with Midwest wind energy contracts.",
+        "images": [],
+        "attributes": {
+          "operator": "Google",
+          "tier": "Tier IV",
+          "operationalStatus": "Operational",
+          "commissionedYear": 2025
+        },
+        "metrics": {
+          "powerMW": 295,
+          "facilityCount": 5
+        },
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    }
+  ]
+}

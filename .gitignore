@@ -1,0 +1,25 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-viewer/
+dist-pwa/
+src-tauri/target/
+*.log
+.DS_Store
+
+# Environment & local private user data (never upload to GitHub)
+.env
+.env.*
+data/*.tmp
+data/workspaces/*.tmp
+data/backups/
+data/bookmarks.json
+data/workspaces/*.tracks.geojson
+snapshot/
+
+# Local-only Chinese / internal planning docs & raw icon sources (kept locally, excluded from public GitHub)
+README.zh-TW.md
+AGENTS.md
+ARCHITECTURE.md
+docs/
+assets/

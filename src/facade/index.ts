@@ -1,0 +1,220 @@
+export { WorldMapFacade, createWorldMapFacade } from "./WorldMapFacade.ts";
+export type { WorldMapFacadeDependencies } from "./WorldMapFacade.ts";
+
+// Re-export safe domain constants and immutable view types so the React UI layer
+// interacts exclusively with src/facade/ without reaching into lower layers.
+export {
+  HUB_COUNTRY_CODES,
+  HUB_REGIONS,
+  PLACE_CATEGORIES,
+  PLACE_STATUSES,
+} from "../domain/place-schema.ts";
+
+export {
+  WORKSPACE_THEME_TYPES,
+  VISUAL_MODES,
+  IMPORT_MERGE_MODES,
+} from "../domain/workspace-schema.ts";
+
+export { APP_MODES, ReadOnlyModeError } from "../domain/ReadOnlyModeError.ts";
+export type { AppMode } from "../domain/ReadOnlyModeError.ts";
+
+export {
+  SUPPORTED_LOCALES,
+  DECK_LENS_MODES,
+  BASEMAP_MODES,
+  OSINT_LAYER_IDS,
+  EARTHQUAKE_FEED_IDS,
+  COUNTRY_INTEL_TIME_WINDOWS,
+  NEARBY_INTENT_CATEGORIES,
+  NEARBY_RADIUS_METERS,
+} from "../domain/types.ts";
+
+export type {
+  Coordinates,
+  CountryCode,
+  CreatePlaceInput,
+  HubCountryCode,
+  HubRegion,
+  PlaceAttributeValue,
+  PlaceAttributes,
+  PlaceCategory,
+  PlaceFeature,
+  PlaceMetrics,
+  PlaceStatus,
+  PlacesFeatureCollection,
+  UpdatePlaceInput,
+  VisitLogEntry,
+} from "../domain/place-schema.ts";
+
+export type {
+  BilingualText,
+  CreateWorkspaceInput,
+  ImportMergeMode,
+  VisualMode,
+  WorkspaceColorScheme,
+  WorkspaceManifest,
+  WorkspaceMetadata,
+  WorkspaceThemeType,
+} from "../domain/workspace-schema.ts";
+
+export type {
+  CameraBookmark,
+  CreateCameraBookmarkInput,
+  RenameCameraBookmarkInput,
+} from "../domain/bookmark-schema.ts";
+
+export {
+  DEFAULT_WORLD_CLOCKS,
+  WORLD_CLOCK_HUB_PRESETS,
+} from "../domain/world-clock-schema.ts";
+
+export type {
+  CreateWorldClockInput,
+  WorldClockItem,
+} from "../domain/world-clock-schema.ts";
+
+export {
+  WEBCAM_CATEGORIES,
+  WEBCAM_FEED_TYPES,
+  DEFAULT_LIVE_WEBCAMS,
+  normalizeYoutubeNoCookieEmbedUrl,
+} from "../domain/webcam-schema.ts";
+
+export type {
+  CreateLiveWebcamInput,
+  LiveWebcamItem,
+  UpdateLiveWebcamInput,
+  WebcamCategory,
+  WebcamFeedType,
+} from "../domain/webcam-schema.ts";
+
+export type {
+  TrackCoordinate,
+  WorkspaceTrackCollection,
+  WorkspaceTrackFeature,
+  WorkspaceTrackGeometry,
+  WorkspaceTrackProperties,
+} from "../domain/track-schema.ts";
+
+export type {
+  AnalyticsSummary,
+  BasemapMode,
+  CameraTarget,
+  CleanMapPngOptions,
+  CountryCatalogEntry,
+  CountryChoroplethDatum,
+  CountryHubDefinition,
+  CountryIntelNewsScope,
+  CountryIntelState,
+  CountryIntelTimeWindow,
+  CountryIntelTopic,
+  CountryPlaceStats,
+  DeckHoverTooltip,
+  DeckLensConfig,
+  DeckLensMode,
+  DimensionBucket,
+  DimensionFilter,
+  DistanceRulerState,
+  EarthquakeFeedId,
+  EditorMode,
+  ExportSnapshotResult,
+  ExternalPortalKind,
+  ExternalPortalLinks,
+  MapScaleBarSpec,
+  RecommendedTravelMode,
+  SavedNearbyPlaceItem,
+  TransitLookupState,
+  TransitStopItem,
+  TravelEstimate,
+  TripPlanLeg,
+  TripPlannerState,
+  TripTravelMode,
+  FilterCriteria,
+  FullWorkspaceBackupBundle,
+  GeocodingFeatureType,
+  GeocodingResult,
+  ImportColumnMapping,
+  ImportCommitResult,
+  ImportDatasetRequest,
+  ImportFullBackupResult,
+  ImportPreviewResult,
+  ImportRowError,
+  InspectedLocationSource,
+  InspectedLocationState,
+  LiveCameraState,
+  LocaleCode,
+  MapContextMenuState,
+  MapRenderedFeatureHint,
+  MetricAggregate,
+  MultiFormatImportCommitRequest,
+  MultiFormatImportCommitResult,
+  MultiFormatImportKind,
+  MultiFormatImportOptions,
+  MultiFormatImportPreview,
+  NearbyAnchor,
+  NearbyAnchorSource,
+  NearbyDiscoveryState,
+  NearbyIntentCategory,
+  NearbyOverlayRenderData,
+  NearbyPoiItem,
+  NearbyRadiusMeters,
+  NewsHeadlineItem,
+  OsintEarthquakeItem,
+  OsintFlightItem,
+  OsintLayerId,
+  OsintLayerRuntimeState,
+  OsintOverlayRenderData,
+  OsintSelectedFeature,
+  OsintState,
+  OverlayComparisonRow,
+  OverlayWorkspaceDataset,
+  PendingTakeoutGeocodeItem,
+  PhotoIngestDraft,
+  PlaceCategoryFilter,
+  PlaceStatusFilter,
+  ProjectionMode,
+  ProximityMatch,
+  RadiusQueryResult,
+  ReadOnlySnapshotBundle,
+  ReverseGeocodingPrefill,
+  RightDrawerTab,
+  SelectedTrackInfo,
+  SnapshotExportOptions,
+  SpatialEngineName,
+  SpatialOverlayFeatureCollection,
+  SpatialQueryTelemetry,
+  SpatialToolMode,
+  SpatialToolState,
+  StorageAdapterName,
+  StoryDeepLinkParams,
+  StoryModeState,
+  StoryOverlayRenderData,
+  StoryPlaybackSpeed,
+  StoryPlaybackStatus,
+  StoryRouteBuildOptions,
+  StoryRoutePlan,
+  StoryRouteSegment,
+  StoryRouteStop,
+  TakeoutGeocodeBatchResult,
+  TakeoutGeocodeProgress,
+  TimelineSpeed,
+  TimelineState,
+  TranslationKey,
+  ValidationIssue,
+  ViewportBounds,
+  WaybackListMode,
+  WaybackReleaseItem,
+  WaybackState,
+  WeatherCurrentData,
+  WeatherForecastDay,
+  WeatherIconKind,
+  WeatherState,
+  LiveWebcamsState,
+  WebcamCategoryFilter,
+  WebcamsOverlayRenderData,
+  WikipediaSummaryData,
+  WorldClockDisplayItem,
+  WorldClocksState,
+  WorldMapSnapshot,
+} from "../domain/types.ts";

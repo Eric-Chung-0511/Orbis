@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "clocks": [
+    {
+      "id": "clock-taipei",
+      "label": {
+        "zh-TW": "台北",
+        "en": "Taipei"
+      },
+      "timeZone": "Asia/Taipei",
+      "lng": 121.5645,
+      "lat": 25.0339
+    },
+    {
+      "id": "clock-tokyo",
+      "label": {
+        "zh-TW": "東京",
+        "en": "Tokyo"
+      },
+      "timeZone": "Asia/Tokyo",
+      "lng": 139.7671,
+      "lat": 35.6812
+    },
+    {
+      "id": "clock-ashburn",
+      "label": {
+        "zh-TW": "美東 Ashburn",
+        "en": "Ashburn (US-East)"
+      },
+      "timeZone": "America/New_York",
+      "lng": -77.4874,
+      "lat": 39.0438
+    },
+    {
+      "id": "clock-frankfurt",
+      "label": {
+        "zh-TW": "法蘭克福",
+        "en": "Frankfurt"
+      },
+      "timeZone": "Europe/Berlin",
+      "lng": 8.6821,
+      "lat": 50.1109
+    }
+  ]
+}

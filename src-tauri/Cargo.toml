@@ -1,0 +1,22 @@
+[package]
+name = "orbis"
+version = "0.1.0"
+description = "Local-First Personal Interactive 3D World Map & Spatial Analytics Studio"
+authors = ["Eric Chung"]
+license = "Apache-2.0"
+edition = "2021"
+
+[lib]
+name = "orbis_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-fs = "2"
+tauri-plugin-dialog = "2"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

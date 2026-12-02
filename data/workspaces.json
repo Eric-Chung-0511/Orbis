@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "defaultWorkspaceId": "personal_travel",
+  "workspaces": [
+    {
+      "id": "personal_travel",
+      "name": {
+        "zh-TW": "個人旅遊圖鑑",
+        "en": "Personal Travel Atlas"
+      },
+      "description": {
+        "zh-TW": "紀錄世界各地已造訪足跡、咖啡廳、地標與夢想清單。",
+        "en": "Personal visited footprints, cafes, landmarks, and global wishlist."
+      },
+      "themeType": "travel",
+      "defaultVisualMode": "both",
+      "colorScheme": {
+        "primary": "#34d399",
+        "secondary": "#fbbf24",
+        "choroplethLow": "#065f46",
+        "choroplethHigh": "#34d399"
+      },
+      "filePath": "data/workspaces/personal_travel.geojson",
+      "metricFields": [],
+      "dimensionFields": [
+        "countryCode",
+        "category",
+        "status"
+      ],
+      "isShareable": false,
+      "createdAt": "2026-11-29T04:55:47.424Z",
+      "updatedAt": "2026-11-29T04:55:47.424Z"
+    },
+    {
+      "id": "us_datacenters_sample",
+      "name": {
+        "zh-TW": "美國資料中心分析範本",
+        "en": "US Data Centers Sample"
+      },
+      "description": {
+        "zh-TW": "涵蓋美國主要雲端與 AI 資料中心聚落之電力容量（MW）、州別與營運商空間分析。",
+        "en": "Spatial analytics sample covering major US hyperscale & colocation data center hubs with power capacity (MW) and operator breakdowns."
+      },
+      "themeType": "analytics",
+      "defaultVisualMode": "both",
+      "colorScheme": {
+        "primary": "#38bdf8",
+        "secondary": "#22d3ee",
+        "choroplethLow": "#0c4a6e",
+        "choroplethHigh": "#22d3ee"
+      },
+      "filePath": "data/workspaces/us_datacenters_sample.geojson",
+      "metricFields": [
+        "powerMW",
+        "facilityCount"
+      ],
+      "dimensionFields": [
+        "stateOrRegion",
+        "operator",
+        "tier",
+        "operationalStatus"
+      ],
+      "isShareable": true,
+      "createdAt": "2026-11-29T04:55:47.424Z",
+      "updatedAt": "2026-11-29T04:55:47.424Z"
+    }
+  ]
+}

@@ -1,0 +1,353 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "seed-tw-taipei-101",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          121.5645,
+          25.0339
+        ]
+      },
+      "properties": {
+        "id": "seed-tw-taipei-101",
+        "title": "Taipei 101",
+        "countryCode": "TW",
+        "city": "Taipei",
+        "status": "visited",
+        "category": "landmark",
+        "tags": [
+          "skyline",
+          "observatory",
+          "xinyi"
+        ],
+        "rating": 5,
+        "visitedDate": "2025-10-12",
+        "markdownNote": "### Evening Skyline\nPanoramic night view over Taipei basin from the 89th-floor observatory.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-tw-alishan-railway",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          120.8027,
+          23.5104
+        ]
+      },
+      "properties": {
+        "id": "seed-tw-alishan-railway",
+        "title": "Alishan Forest Railway",
+        "countryCode": "TW",
+        "city": "Chiayi",
+        "status": "wishlist",
+        "category": "travel",
+        "tags": [
+          "sunrise",
+          "forest",
+          "train"
+        ],
+        "markdownNote": "Plan an early morning ride through the cedar forest to catch the sea of clouds at Zhushan.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-jp-shibuya-sky",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          139.702,
+          35.6584
+        ]
+      },
+      "properties": {
+        "id": "seed-jp-shibuya-sky",
+        "title": "Shibuya Sky",
+        "countryCode": "JP",
+        "city": "Tokyo",
+        "status": "visited",
+        "category": "landmark",
+        "tags": [
+          "sunset",
+          "rooftop",
+          "tokyo"
+        ],
+        "rating": 5,
+        "visitedDate": "2025-11-04",
+        "markdownNote": "Open-air rooftop deck overlooking Shibuya Crossing and Mount Fuji on clear twilight evenings.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-jp-kiyosumi-coffee",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          139.8007,
+          35.6808
+        ]
+      },
+      "properties": {
+        "id": "seed-jp-kiyosumi-coffee",
+        "title": "Kiyosumi-Shirakawa Coffee Roasters",
+        "countryCode": "JP",
+        "city": "Tokyo",
+        "status": "wishlist",
+        "category": "cafe",
+        "tags": [
+          "pour-over",
+          "roastery",
+          "quiet-walk"
+        ],
+        "markdownNote": "Explore Tokyo's specialty coffee district along the canal and compare single-origin light roasts.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-us-golden-gate",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -122.4783,
+          37.8199
+        ]
+      },
+      "properties": {
+        "id": "seed-us-golden-gate",
+        "title": "Golden Gate Bridge",
+        "countryCode": "US",
+        "city": "San Francisco",
+        "status": "visited",
+        "category": "landmark",
+        "tags": [
+          "bridge",
+          "fog",
+          "cycling"
+        ],
+        "rating": 5,
+        "visitedDate": "2025-07-19",
+        "markdownNote": "Biked across from Crissy Field to Sausalito as coastal fog drifted underneath the towers.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-us-computer-history-museum",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -122.0774,
+          37.4143
+        ]
+      },
+      "properties": {
+        "id": "seed-us-computer-history-museum",
+        "title": "Computer History Museum",
+        "countryCode": "US",
+        "city": "Mountain View",
+        "status": "wishlist",
+        "category": "tech_hub",
+        "tags": [
+          "computing",
+          "silicon-valley",
+          "museum"
+        ],
+        "markdownNote": "See the Babbage Difference Engine No. 2 and early ARPANET hardware exhibits in person.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-kr-seongsu-cafe",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          127.056,
+          37.5445
+        ]
+      },
+      "properties": {
+        "id": "seed-kr-seongsu-cafe",
+        "title": "Seongsu-dong Cafe Street",
+        "countryCode": "KR",
+        "city": "Seoul",
+        "status": "visited",
+        "category": "cafe",
+        "tags": [
+          "design",
+          "industrial",
+          "espresso"
+        ],
+        "rating": 4,
+        "visitedDate": "2025-09-21",
+        "markdownNote": "Converted brick warehouses packed with minimalist espresso bars and independent design studios.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-kr-bukchon-hanok",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          126.9834,
+          37.5826
+        ]
+      },
+      "properties": {
+        "id": "seed-kr-bukchon-hanok",
+        "title": "Bukchon Hanok Village",
+        "countryCode": "KR",
+        "city": "Seoul",
+        "status": "wishlist",
+        "category": "travel",
+        "tags": [
+          "heritage",
+          "architecture",
+          "morning-walk"
+        ],
+        "markdownNote": "Walk the hillside alleys at dawn for traditional tiled rooflines framing Namsan Tower.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-au-sydney-opera-house",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          151.2153,
+          -33.8568
+        ]
+      },
+      "properties": {
+        "id": "seed-au-sydney-opera-house",
+        "title": "Sydney Opera House",
+        "countryCode": "AU",
+        "city": "Sydney",
+        "status": "visited",
+        "category": "landmark",
+        "tags": [
+          "harbour",
+          "architecture",
+          "concert"
+        ],
+        "rating": 5,
+        "visitedDate": "2025-03-14",
+        "markdownNote": "Caught the golden hour reflection from Circular Quay before an evening symphony performance.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-au-degraves-street",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          144.9656,
+          -37.8173
+        ]
+      },
+      "properties": {
+        "id": "seed-au-degraves-street",
+        "title": "Degraves Street Laneway",
+        "countryCode": "AU",
+        "city": "Melbourne",
+        "status": "wishlist",
+        "category": "personal",
+        "tags": [
+          "laneway",
+          "journaling",
+          "flat-white"
+        ],
+        "markdownNote": "Spend a quiet rainy afternoon writing notes over a flat white in Melbourne's cobblestone laneways.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-sg-block71",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          103.7875,
+          1.2966
+        ]
+      },
+      "properties": {
+        "id": "seed-sg-block71",
+        "title": "BLOCK71 Singapore",
+        "countryCode": "SG",
+        "city": "Singapore",
+        "status": "visited",
+        "category": "tech_hub",
+        "tags": [
+          "startups",
+          "founders",
+          "one-north"
+        ],
+        "rating": 4,
+        "visitedDate": "2025-08-06",
+        "markdownNote": "Vibrant Southeast Asian startup ecosystem hub nestled inside the one-north innovation district.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seed-sg-gardens-by-the-bay",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          103.8636,
+          1.2816
+        ]
+      },
+      "properties": {
+        "id": "seed-sg-gardens-by-the-bay",
+        "title": "Gardens by the Bay",
+        "countryCode": "SG",
+        "city": "Singapore",
+        "status": "wishlist",
+        "category": "travel",
+        "tags": [
+          "supertree",
+          "cloud-forest",
+          "night-show"
+        ],
+        "markdownNote": "Visit the Cloud Forest conservatory and watch the Supertree Grove light show after dark.",
+        "images": [],
+        "createdAt": "2026-11-29T04:05:31.968Z",
+        "updatedAt": "2026-11-29T04:05:31.968Z"
+      }
+    }
+  ]
+}
