@@ -6,12 +6,21 @@
 
 *Private spatial memory journal, real street-network trip tools, Kepler-style 3D analytics, and one-click sanitized read-only story sharing — running 100% locally on Web, iOS/Android PWA, and macOS (Tauri v2).*
 
+<h3>
+
+**[🌐 Try Live App & Install Mobile PWA → `orbis-map-sdb.pages.dev`](https://orbis-map-sdb.pages.dev)**
+
+</h3>
+
+[![Live App](https://img.shields.io/badge/Live%20App-orbis--map--sdb.pages.dev-0ea5e9?logo=cloudflarepages&logoColor=white)](https://orbis-map-sdb.pages.dev)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE)
-[![Zero API Key](https://img.shields.io/badge/API%20Key-Zero%20Required-f59e0b)](#9-third-party-data-licensing--non-commercial-notice)
-[![Local-First](https://img.shields.io/badge/Privacy-100%25%20Local--First-6366f1)](#6-tri-mode-architecture-studio-pwa-viewer)
-[![Installable PWA](https://img.shields.io/badge/Mobile-Installable%20PWA%20(IndexedDB)-22c55e)](#7-sharing--distributing-the-app)
-[![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20(macOS)-0ea5e9)](#3-quick-start-3-steps)
-[![Stack](https://img.shields.io/badge/Engine-MapLibre%20%2B%20deck.gl%20%2B%20DuckDB--WASM-10b981)](#8-developer-commands--architecture)
+[![Zero API Key](https://img.shields.io/badge/API%20Key-Zero%20Required-f59e0b)](#10-third-party-data-licensing--non-commercial-notice)
+[![Local-First](https://img.shields.io/badge/Privacy-100%25%20Local--First-6366f1)](#7-tri-mode-architecture-studio-pwa-viewer)
+[![Installable PWA](https://img.shields.io/badge/Mobile-Installable%20PWA%20(IndexedDB)-22c55e)](#1-try-now--install-as-mobile-pwa-zero-account)
+[![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20(macOS)-38bdf8)](#4-quick-start-3-steps)
+[![Stack](https://img.shields.io/badge/Engine-MapLibre%20%2B%20deck.gl%20%2B%20DuckDB--WASM-10b981)](#9-developer-commands--architecture)
+
+<!-- DEMO PREVIEW: Once you upload a 15-20s MP4 screen recording via a GitHub Issue, paste the https://github.com/user-attachments/assets/... URL on its own line below -->
 
 </div>
 
@@ -19,19 +28,38 @@
 
 ## Table of Contents
 
-1. [Why Orbis? (vs. Google Maps / Apple Maps)](#1-why-orbis-vs-google-maps--apple-maps)
-2. [Core Capabilities](#2-core-capabilities)
-3. [Quick Start (3 Steps)](#3-quick-start-3-steps)
-4. [First-Time Walkthrough](#4-first-time-walkthrough)
-5. [Controls & Keyboard Shortcuts](#5-controls--keyboard-shortcuts)
-6. [Tri-Mode Architecture (`studio` / `pwa` / `viewer`)](#6-tri-mode-architecture-studio-pwa-viewer)
-7. [Sharing & Distributing the App](#7-sharing--distributing-the-app)
-8. [Developer Commands & Architecture](#8-developer-commands--architecture)
-9. [Third-Party Data Licensing & Non-Commercial Notice](#9-third-party-data-licensing--non-commercial-notice)
+1. [Try Now & Install as Mobile PWA (Zero Account)](#1-try-now--install-as-mobile-pwa-zero-account)
+2. [Why Orbis? (vs. Google Maps / Apple Maps)](#2-why-orbis-vs-google-maps--apple-maps)
+3. [Core Capabilities](#3-core-capabilities)
+4. [Quick Start (3 Steps)](#4-quick-start-3-steps)
+5. [First-Time Walkthrough](#5-first-time-walkthrough)
+6. [Controls & Keyboard Shortcuts](#6-controls--keyboard-shortcuts)
+7. [Tri-Mode Architecture (`studio` / `pwa` / `viewer`)](#7-tri-mode-architecture-studio-pwa-viewer)
+8. [Sharing & Self-Hosting](#8-sharing--self-hosting)
+9. [Developer Commands & Architecture](#9-developer-commands--architecture)
+10. [Third-Party Data Licensing & Non-Commercial Notice](#10-third-party-data-licensing--non-commercial-notice)
 
 ---
 
-## 1. Why Orbis? (vs. Google Maps / Apple Maps)
+## 1. Try Now & Install as Mobile PWA (Zero Account)
+
+You don't need to clone the repo, create an account, or configure any API key to try **Orbis**:
+
+- **Instant Browser Preview**: Open **[https://orbis-map-sdb.pages.dev](https://orbis-map-sdb.pages.dev)** to explore the 3D Globe, switch workspaces to the 24-hub **US Data Centers Sample**, test **3D Hexagon / Heatmap** lenses, scrub **Esri Wayback** historical satellite imagery, or measure real road routes with the **Street-Network Distance Ruler**.
+- **Install on iPhone (iOS Safari PWA)**:
+  1. Open **[https://orbis-map-sdb.pages.dev](https://orbis-map-sdb.pages.dev)** in **Safari**.
+  2. Tap the **Share** button (square with upward arrow) → **Add to Home Screen** → **Add**.
+  3. Launch **Orbis** from your Home Screen for a full-screen 3D map & **Mobile Bottom Sheet** interface tuned for iPhone Dynamic Island & Home Indicator safe areas.
+- **Install on Android (Chrome PWA)**:
+  1. Open **[https://orbis-map-sdb.pages.dev](https://orbis-map-sdb.pages.dev)** in **Chrome**.
+  2. Tap the **`⋮` Menu** → **Install app** (or **Add to Home screen**).
+- **Install on Desktop (Chrome / Edge)**: Click the **Install** icon in the browser address bar to run Orbis as a standalone desktop window.
+
+> **100% Device-Local Privacy**: Every pin, visit memory, companion tag, Markdown note, and compressed photo you save in the PWA lives strictly inside **your own browser's IndexedDB**—zero data is ever sent to or stored on any server. Use **More (`...`) → Export Full Backup (JSON)** anytime to back up or migrate your personal atlas across devices. The lightweight Service Worker caches only same-origin app shell files (~4 MiB, `0 .wasm`) and never hoards third-party map tiles.
+
+---
+
+## 2. Why Orbis? (vs. Google Maps / Apple Maps)
 
 **Orbis** is **not** trying to replace Google Maps or Apple Maps for real-time turn-by-turn traffic navigation. Instead, it solves what commercial map apps are never designed to do: giving you a **100% private, local-first personal atlas and spatial memory vault** with zero cloud lock-in, zero subscriptions, and zero API keys.
 
@@ -47,7 +75,7 @@
 
 ---
 
-## 2. Core Capabilities
+## 3. Core Capabilities
 
 - **Personal Memory Journal & Companion Lookup**:
   - Record **multiple dated visits (`visitLogs`)** on any saved place, tag **companions**, write private **Markdown field notes**, attach local compressed photos, and filter your entire map by companion (*"Show every place I've visited with Sam"*).
@@ -67,7 +95,7 @@
 
 ---
 
-## 3. Quick Start (3 Steps)
+## 4. Quick Start (3 Steps)
 
 ### Prerequisites
 - **Web Studio / PWA Build**: Node.js `20+` (with `npm`)
@@ -94,7 +122,7 @@ npm run tauri:dev
 
 ---
 
-## 4. First-Time Walkthrough
+## 5. First-Time Walkthrough
 
 The desktop layout uses unified top and bottom safe insets (`1280px–1512px` laptop friendly), while screens `< 768px` automatically switch to an iPhone-optimized **Mobile Bottom Sheet + Dynamic Island Safe-Area Top Bar**.
 
@@ -122,7 +150,7 @@ The desktop layout uses unified top and bottom safe insets (`1280px–1512px` la
 
 ---
 
-## 5. Controls & Keyboard Shortcuts
+## 6. Controls & Keyboard Shortcuts
 
 | Gesture / Shortcut | Action |
 | --- | --- |
@@ -138,7 +166,7 @@ The desktop layout uses unified top and bottom safe insets (`1280px–1512px` la
 
 ---
 
-## 6. Tri-Mode Architecture (`studio` / `pwa` / `viewer`)
+## 7. Tri-Mode Architecture (`studio` / `pwa` / `viewer`)
 
 | Capability | `studio` (Web Dev / macOS App) | `pwa` (Installable Mobile/Web App) | `viewer` (Public Static Demo) |
 | --- | :---: | :---: | :---: |
@@ -152,9 +180,9 @@ The desktop layout uses unified top and bottom safe insets (`1280px–1512px` la
 
 ---
 
-## 7. Sharing & Distributing the App
+## 8. Sharing & Self-Hosting
 
-Deploy a free read-only public demo, host your personal installable iOS/Android PWA, or package a standalone macOS `.dmg` installer:
+Deploy your own free read-only public demo, host a personal installable iOS/Android PWA (see [Section 1](#1-try-now--install-as-mobile-pwa-zero-account) for installation steps), or package a standalone macOS `.dmg` installer:
 
 ```bash
 # Public read-only demo site (outputs dist-viewer/, ~4 MiB, 0 .wasm)
@@ -168,16 +196,9 @@ npm run build:pwa
 npm run tauri:build
 ```
 
-### Install Orbis on iPhone Home Screen (iOS Safari PWA)
-On viewports `< 768px`, Orbis switches to a touch-first **Mobile Bottom Sheet** with iPhone Dynamic Island & Home Indicator safe-area buffering:
-
-1. Open your deployed **Orbis** URL (`dist-pwa/` or `dist-viewer/`) in **iPhone Safari**.
-2. Tap **Share** → **Add to Home Screen** → **Add**.
-3. Launch **Orbis** from your Home Screen for a native full-screen 3D map experience (the lightweight Service Worker caches only same-origin app shell assets and never hoards third-party map tiles).
-
 ---
 
-## 8. Developer Commands & Architecture
+## 9. Developer Commands & Architecture
 
 **Orbis** enforces a strict **Three-Layer Facade + OOP + Storage Adapter** architecture (`React 19 Ultra-Thin View → Layer 1 WorldMapFacade → Layer 2 Coordinators → Layer 3 Tools & Storage Adapters`) verified automatically on every build.
 
@@ -206,7 +227,7 @@ Architecture Layers (enforced by automated boundary & compliance tests in `tests
 
 ---
 
-## 9. Third-Party Data Licensing & Non-Commercial Notice
+## 10. Third-Party Data Licensing & Non-Commercial Notice
 
 All online map tiles, geocoding, routing, weather, and live OSINT feeds in **Orbis** are strictly for **personal non-commercial exploration, learning, and research**. Bulk scraping, offline tile hoarding, and commercial redistribution are strictly prohibited.
 
