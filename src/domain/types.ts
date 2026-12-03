@@ -279,6 +279,9 @@ export type TranslationKey =
   | "intel.cachedBadge"
   | "intel.liveBadge"
   | "intel.viewerModeNotice"
+  | "intel.cloudProxyBlockedNotice"
+  | "intel.openGoogleNewsButton"
+  | "intel.openGoogleNewsCompact"
   | "intel.emptyHeadlines"
   | "intel.offlineError"
   | "intel.retryButton"
@@ -1466,6 +1469,9 @@ export interface CountryIntelState {
   readonly isLoading: boolean;
   readonly isFromCache: boolean;
   readonly isAvailable: boolean;
+  readonly isUpstreamBlocked?: boolean;
+  readonly externalNewsUrl: string | null;
+  readonly externalNewsTargetLabel: string;
   readonly fetchedAtIso: string | null;
   readonly errorMessage: string | null;
 }

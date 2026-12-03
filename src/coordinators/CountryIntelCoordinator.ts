@@ -2,6 +2,7 @@ import {
   COUNTRY_INTEL_TIME_WINDOW_MS,
   PlaceNewsQueryBuilder,
   RssXmlParser,
+  buildGoogleNewsWebSearchUrl,
   getCountryRepresentativeTimeZone,
   resolveCountryCodeFromLocation,
   resolveFullCountryName,
@@ -16,7 +17,10 @@ import {
   type NewsHeadlineItem,
   type PlaceNewsQueryPlan,
 } from "../domain/index.ts";
-import { GoogleNewsRssClient } from "../services/index.ts";
+import {
+  GoogleNewsRssClient,
+  GoogleNewsUpstreamBlockedError,
+} from "../services/index.ts";
 
 export const COUNTRY_INTEL_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const DEFAULT_COUNTRY_INTEL_TIME_WINDOW: CountryIntelTimeWindow = "7d";
@@ -131,6 +135,9 @@ export class CountryIntelCoordinator {
       isLoading: false,
       isFromCache: false,
       isAvailable: this.isLiveFeedAvailable(),
+      isUpstreamBlocked: false,
+      externalNewsUrl: null,
+      externalNewsTargetLabel: "",
       fetchedAtIso: null,
       errorMessage: null,
     };
@@ -189,6 +196,13 @@ export class CountryIntelCoordinator {
     const placePlan = this.placeQueryBuilder.build(request.placeName);
     const preferPlace =
       Boolean(placePlan) && request.preferPlaceNews !== false;
+    const portal = this.buildExternalNewsPortal({
+      countryCode: code,
+      countryName: resolvedName,
+      locale: request.locale,
+      topic: request.topic,
+      placeQuery: preferPlace ? placePlan?.coreQuery ?? null : null,
+    });
 
     return {
       countryCode: code,
@@ -207,6 +221,9 @@ export class CountryIntelCoordinator {
       isLoading: this.isLiveFeedAvailable(),
       isFromCache: false,
       isAvailable: this.isLiveFeedAvailable(),
+      isUpstreamBlocked: false,
+      externalNewsUrl: portal.url,
+      externalNewsTargetLabel: portal.label,
       fetchedAtIso: null,
       errorMessage: null,
     };
@@ -230,6 +247,23 @@ export class CountryIntelCoordinator {
     const placePlan = this.placeQueryBuilder.build(request.placeName);
     const shouldAttemptPlaceFirst =
       Boolean(placePlan) && request.preferPlaceNews !== false;
+    const countryPortal = this.buildExternalNewsPortal({
+      countryCode: code,
+      countryName: resolvedName,
+      locale: request.locale,
+      topic: request.topic,
+      placeQuery: null,
+    });
+    const placePortal =
+      shouldAttemptPlaceFirst && placePlan
+        ? this.buildExternalNewsPortal({
+            countryCode: code,
+            countryName: resolvedName,
+            locale: request.locale,
+            topic: request.topic,
+            placeQuery: placePlan.coreQuery,
+          })
+        : countryPortal;
 
     if (!this.isLiveFeedAvailable()) {
       return {
@@ -241,7 +275,7 @@ export class CountryIntelCoordinator {
         timeWindow,
         effectiveTimeWindow: timeWindow,
         relaxedFromTimeWindow: null,
-        newsScope: "country",
+        newsScope: shouldAttemptPlaceFirst ? "place" : "country",
         requestedPlaceName: placePlan?.originalName ?? null,
         activePlaceQuery: placePlan?.coreQuery ?? null,
         fallbackFromPlaceName: null,
@@ -249,6 +283,9 @@ export class CountryIntelCoordinator {
         isLoading: false,
         isFromCache: false,
         isAvailable: false,
+        isUpstreamBlocked: false,
+        externalNewsUrl: placePortal.url,
+        externalNewsTargetLabel: placePortal.label,
         fetchedAtIso: null,
         errorMessage: null,
       };
@@ -267,6 +304,16 @@ export class CountryIntelCoordinator {
       cached &&
       nowMs - cached.fetchedAtMs < this.cacheTtlMs
     ) {
+      const cachedPortal =
+        cached.newsScope === "place" && cached.activePlaceQuery
+          ? this.buildExternalNewsPortal({
+              countryCode: code,
+              countryName: resolvedName,
+              locale: request.locale,
+              topic: request.topic,
+              placeQuery: cached.activePlaceQuery,
+            })
+          : countryPortal;
       return {
         countryCode: code,
         countryName: resolvedName,
@@ -284,14 +331,17 @@ export class CountryIntelCoordinator {
         isLoading: false,
         isFromCache: true,
         isAvailable: true,
+        isUpstreamBlocked: false,
+        externalNewsUrl: cachedPortal.url,
+        externalNewsTargetLabel: cachedPortal.label,
         fetchedAtIso: new Date(cached.fetchedAtMs).toISOString(),
         errorMessage: null,
       };
     }
 
+    let fallbackFromPlaceName: string | null = null;
     try {
       // Stage 1: Attempt landmark-specific Google News RSS first when an eligible place is selected
-      let fallbackFromPlaceName: string | null = null;
       if (shouldAttemptPlaceFirst && placePlan) {
         const placeUrl = this.rssClient.buildPlaceSearchRssUrl({
           placeQuery: placePlan.coreQuery,
@@ -316,7 +366,7 @@ export class CountryIntelCoordinator {
             timeWindow,
             effectiveTimeWindow: timeWindow,
             relaxedFromTimeWindow: null,
-            newsScope: "country",
+            newsScope: "place",
             requestedPlaceName: placePlan.originalName,
             activePlaceQuery: placePlan.coreQuery,
             fallbackFromPlaceName: null,
@@ -324,6 +374,9 @@ export class CountryIntelCoordinator {
             isLoading: false,
             isFromCache: false,
             isAvailable: false,
+            isUpstreamBlocked: false,
+            externalNewsUrl: placePortal.url,
+            externalNewsTargetLabel: placePortal.label,
             fetchedAtIso: null,
             errorMessage: null,
           };
@@ -364,6 +417,9 @@ export class CountryIntelCoordinator {
             isLoading: false,
             isFromCache: false,
             isAvailable: true,
+            isUpstreamBlocked: false,
+            externalNewsUrl: placePortal.url,
+            externalNewsTargetLabel: placePortal.label,
             fetchedAtIso: new Date(placeFetchedAtMs).toISOString(),
             errorMessage: null,
           };
@@ -415,6 +471,9 @@ export class CountryIntelCoordinator {
           isLoading: false,
           isFromCache: true,
           isAvailable: true,
+          isUpstreamBlocked: false,
+          externalNewsUrl: countryPortal.url,
+          externalNewsTargetLabel: countryPortal.label,
           fetchedAtIso: new Date(cachedCountry.fetchedAtMs).toISOString(),
           errorMessage: null,
         };
@@ -449,6 +508,9 @@ export class CountryIntelCoordinator {
           isLoading: false,
           isFromCache: false,
           isAvailable: false,
+          isUpstreamBlocked: false,
+          externalNewsUrl: countryPortal.url,
+          externalNewsTargetLabel: countryPortal.label,
           fetchedAtIso: null,
           errorMessage: null,
         };
@@ -525,6 +587,9 @@ export class CountryIntelCoordinator {
         isLoading: false,
         isFromCache: false,
         isAvailable: true,
+        isUpstreamBlocked: false,
+        externalNewsUrl: countryPortal.url,
+        externalNewsTargetLabel: countryPortal.label,
         fetchedAtIso: new Date(fetchedAtMs).toISOString(),
         errorMessage: null,
       };
@@ -532,6 +597,10 @@ export class CountryIntelCoordinator {
       if (isAbortError(error, request.signal)) {
         return this.createLoadingState(request);
       }
+      const isUpstreamBlocked = error instanceof GoogleNewsUpstreamBlockedError;
+      const keepPlaceScope =
+        shouldAttemptPlaceFirst && Boolean(placePlan) && !fallbackFromPlaceName;
+      const activePortal = keepPlaceScope ? placePortal : countryPortal;
       return {
         countryCode: code,
         countryName: resolvedName,
@@ -541,14 +610,17 @@ export class CountryIntelCoordinator {
         timeWindow,
         effectiveTimeWindow: timeWindow,
         relaxedFromTimeWindow: null,
-        newsScope: "country",
+        newsScope: keepPlaceScope ? "place" : "country",
         requestedPlaceName: placePlan?.originalName ?? null,
         activePlaceQuery: placePlan?.coreQuery ?? null,
-        fallbackFromPlaceName: null,
+        fallbackFromPlaceName,
         headlines: [],
         isLoading: false,
         isFromCache: false,
         isAvailable: true,
+        isUpstreamBlocked,
+        externalNewsUrl: activePortal.url,
+        externalNewsTargetLabel: activePortal.label,
         fetchedAtIso: null,
         errorMessage:
           error instanceof Error ? error.message : "Failed to load news feed.",
@@ -630,6 +702,43 @@ export class CountryIntelCoordinator {
     } catch {
       return null;
     }
+  }
+
+  private buildExternalNewsPortal(params: {
+    readonly countryCode: CountryCode;
+    readonly countryName: string;
+    readonly locale: LocaleCode;
+    readonly topic: CountryIntelTopic;
+    readonly placeQuery: string | null;
+  }): { readonly url: string | null; readonly label: string } {
+    if (params.placeQuery && params.placeQuery.trim().length > 0) {
+      const cleanPlace = params.placeQuery.trim();
+      return {
+        label: cleanPlace,
+        url: buildGoogleNewsWebSearchUrl({
+          query: cleanPlace,
+          locale: params.locale,
+          countryCode: params.countryCode,
+        }),
+      };
+    }
+
+    const cleanCountry = params.countryName.trim() || params.countryCode;
+    const query =
+      params.topic === "infrastructure"
+        ? params.locale === "zh-TW"
+          ? `${cleanCountry} 資料中心 能源 基礎建設`
+          : `${cleanCountry} data center energy infrastructure`
+        : cleanCountry;
+
+    return {
+      label: cleanCountry,
+      url: buildGoogleNewsWebSearchUrl({
+        query,
+        locale: params.locale,
+        countryCode: params.countryCode,
+      }),
+    };
   }
 
   private buildCacheKey(

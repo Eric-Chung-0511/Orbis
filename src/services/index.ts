@@ -3,7 +3,10 @@ export type { PlaceApiClientOptions } from "./PlaceApiClient.ts";
 export { WorkspaceApiClient } from "./WorkspaceApiClient.ts";
 export type { WorkspaceApiClientOptions } from "./WorkspaceApiClient.ts";
 export { ApiClientError } from "./ApiClientError.ts";
-export { GoogleNewsRssClient } from "./news/GoogleNewsRssClient.ts";
+export {
+  GoogleNewsRssClient,
+  GoogleNewsUpstreamBlockedError,
+} from "./news/GoogleNewsRssClient.ts";
 export type { GoogleNewsRssClientOptions } from "./news/GoogleNewsRssClient.ts";
 export { PhotonGeocodingClient } from "./geocoding/PhotonGeocodingClient.ts";
 export type {

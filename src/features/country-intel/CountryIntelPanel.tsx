@@ -311,8 +311,30 @@ export function CountryIntelPanel() {
       {/* Headlines Body */}
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
         {!countryIntel.isAvailable ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs leading-relaxed text-slate-400">
-            {translations["intel.viewerModeNotice"]}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs leading-relaxed text-slate-300">
+            <p className="text-slate-400">
+              {translations["intel.viewerModeNotice"]}
+            </p>
+            {countryIntel.externalNewsUrl && (
+              <button
+                type="button"
+                data-testid="intel-open-google-news-button"
+                onClick={() =>
+                  void facade.openExternalUrl(countryIntel.externalNewsUrl!)
+                }
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-sky-400/45 bg-sky-500/20 px-3.5 py-2.5 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 active:scale-[0.99]"
+              >
+                <Newspaper className="h-4 w-4 shrink-0 text-sky-300" />
+                <span className="truncate">
+                  {facade.t("intel.openGoogleNewsButton", {
+                    target:
+                      countryIntel.externalNewsTargetLabel ||
+                      countryIntel.countryName,
+                  })}
+                </span>
+                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+              </button>
+            )}
           </div>
         ) : countryIntel.isLoading ? (
           <div className="space-y-2.5" aria-busy="true">
@@ -330,6 +352,51 @@ export function CountryIntelPanel() {
               </div>
             ))}
           </div>
+        ) : countryIntel.isUpstreamBlocked ? (
+          <div
+            data-testid="intel-cloud-blocked-card"
+            className="space-y-3 rounded-xl border border-sky-500/30 bg-sky-500/10 p-4 text-xs"
+          >
+            <div className="flex items-start gap-2.5 text-slate-200">
+              <Newspaper className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+              <p className="leading-relaxed">
+                {facade.t("intel.cloudProxyBlockedNotice", {
+                  target:
+                    countryIntel.externalNewsTargetLabel ||
+                    countryIntel.countryName,
+                })}
+              </p>
+            </div>
+            {countryIntel.externalNewsUrl && (
+              <button
+                type="button"
+                data-testid="intel-open-google-news-button"
+                onClick={() =>
+                  void facade.openExternalUrl(countryIntel.externalNewsUrl!)
+                }
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-sky-400/50 bg-sky-500/25 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-sky-500/35 active:scale-[0.99]"
+              >
+                <span className="truncate">
+                  {facade.t("intel.openGoogleNewsButton", {
+                    target:
+                      countryIntel.externalNewsTargetLabel ||
+                      countryIntel.countryName,
+                  })}
+                </span>
+                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-sky-200" />
+              </button>
+            )}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleForceRefresh}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-sky-400/40 hover:text-white"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>{translations["intel.retryButton"]}</span>
+              </button>
+            </div>
+          </div>
         ) : countryIntel.errorMessage ? (
           <div className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs">
             <div className="flex items-start gap-2 text-amber-200">
@@ -343,17 +410,57 @@ export function CountryIntelPanel() {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleForceRefresh}
-              className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/30"
-            >
-              {translations["intel.retryButton"]}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {countryIntel.externalNewsUrl && (
+                <button
+                  type="button"
+                  data-testid="intel-open-google-news-button"
+                  onClick={() =>
+                    void facade.openExternalUrl(countryIntel.externalNewsUrl!)
+                  }
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/20 px-3 py-1.5 text-[11px] font-semibold text-sky-100 transition hover:bg-sky-500/30"
+                >
+                  <span className="truncate">
+                    {facade.t("intel.openGoogleNewsButton", {
+                      target:
+                        countryIntel.externalNewsTargetLabel ||
+                        countryIntel.countryName,
+                    })}
+                  </span>
+                  <ExternalLink className="h-3 w-3 shrink-0" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleForceRefresh}
+                className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/30"
+              >
+                {translations["intel.retryButton"]}
+              </button>
+            </div>
           </div>
         ) : countryIntel.headlines.length === 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5 text-center text-xs text-slate-400">
-            {translations["intel.emptyHeadlines"]}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-5 text-center text-xs text-slate-400">
+            <p>{translations["intel.emptyHeadlines"]}</p>
+            {countryIntel.externalNewsUrl && (
+              <button
+                type="button"
+                data-testid="intel-open-google-news-button"
+                onClick={() =>
+                  void facade.openExternalUrl(countryIntel.externalNewsUrl!)
+                }
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/25"
+              >
+                <span>
+                  {facade.t("intel.openGoogleNewsButton", {
+                    target:
+                      countryIntel.externalNewsTargetLabel ||
+                      countryIntel.countryName,
+                  })}
+                </span>
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -368,7 +475,21 @@ export function CountryIntelPanel() {
                   ? translations["intel.cachedBadge"]
                   : translations["intel.liveBadge"]}
               </span>
-              <span className="font-mono text-slate-500">Google News RSS</span>
+              {countryIntel.externalNewsUrl ? (
+                <button
+                  type="button"
+                  data-testid="intel-open-google-news-compact"
+                  onClick={() =>
+                    void facade.openExternalUrl(countryIntel.externalNewsUrl!)
+                  }
+                  className="inline-flex items-center gap-1 font-medium text-sky-300 transition hover:text-sky-200"
+                >
+                  <span>{translations["intel.openGoogleNewsCompact"]}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </button>
+              ) : (
+                <span className="font-mono text-slate-500">Google News RSS</span>
+              )}
             </div>
 
             {countryIntel.fallbackFromPlaceName && (

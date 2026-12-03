@@ -377,6 +377,7 @@ export {
   areHeadlinesNearDuplicate,
   validateGoogleNewsRssUrl,
   sanitizeExternalHttpsUrl,
+  buildGoogleNewsWebSearchUrl,
 } from "./RssXmlParser.ts";
 export type { RssParseOptions } from "./RssXmlParser.ts";
 export {

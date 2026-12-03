@@ -8,6 +8,7 @@ import {
 } from "../src/coordinators/index.ts";
 import {
   areHeadlinesNearDuplicate,
+  buildGoogleNewsWebSearchUrl,
   COUNTRY_INTEL_TIME_WINDOW_MS,
   normalizeHeadlineForDedup,
   resolveFullCountryName,
@@ -16,7 +17,10 @@ import {
   validateGoogleNewsRssUrl,
 } from "../src/domain/index.ts";
 import { WorldMapFacade } from "../src/facade/index.ts";
-import { GoogleNewsRssClient } from "../src/services/index.ts";
+import {
+  GoogleNewsRssClient,
+  GoogleNewsUpstreamBlockedError,
+} from "../src/services/index.ts";
 
 const SAMPLE_RSS_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
@@ -251,7 +255,93 @@ describe("Country Live Intel (RssXmlParser, SSRF Allowlist, 10m Cache & Facade)"
     expect(snapshot.countryIntel.isAvailable).toBe(false);
     expect(snapshot.countryIntel.errorMessage).toBeNull();
     expect(snapshot.countryIntel.headlines).toEqual([]);
+    expect(snapshot.countryIntel.externalNewsUrl).toContain(
+      "https://news.google.com/search?",
+    );
+    expect(snapshot.countryIntel.externalNewsTargetLabel.length).toBeGreaterThan(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("handles Cloudflare Workers upstream HTTP 503 block cleanly with 1-click Google News portal URL and zero redundant fallback call", async () => {
+    const zhPortal = buildGoogleNewsWebSearchUrl({
+      query: "中鼎集團",
+      locale: "zh-TW",
+      countryCode: "TW",
+    });
+    expect(zhPortal).toBe(
+      "https://news.google.com/search?q=%E4%B8%AD%E9%BC%8E%E9%9B%86%E5%9C%98&hl=zh-TW&gl=TW&ceid=TW%3Azh-Hant",
+    );
+    const enPortal = buildGoogleNewsWebSearchUrl({
+      query: "Germany",
+      locale: "en",
+      countryCode: "DE",
+    });
+    expect(enPortal).toBe(
+      "https://news.google.com/search?q=Germany&hl=en-US&gl=US&ceid=US%3Aen",
+    );
+    expect(
+      buildGoogleNewsWebSearchUrl({ query: "   ", locale: "zh-TW" }),
+    ).toBeNull();
+
+    const cloudBlockedResponse = () =>
+      new Response(
+        JSON.stringify({
+          code: "UPSTREAM_ERROR",
+          message: "Google News RSS upstream responded with HTTP 503.",
+        }),
+        {
+          status: 502,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        },
+      );
+
+    const fetchMock = vi.fn(async () => cloudBlockedResponse());
+    const client = new GoogleNewsRssClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    await expect(
+      client.fetchRssXml(
+        "https://news.google.com/rss/search?q=Taiwan&hl=zh-TW&gl=TW&ceid=TW:zh-Hant",
+      ),
+    ).rejects.toBeInstanceOf(GoogleNewsUpstreamBlockedError);
+
+    fetchMock.mockClear();
+
+    const coordinator = new CountryIntelCoordinator({ rssClient: client });
+    const facade = new WorldMapFacade({
+      appMode: "pwa",
+      countryIntelCoordinator: coordinator,
+    });
+
+    await facade.fetchCountryIntel("TW", "general", {
+      placeName: "中鼎集團大樓",
+      preferPlaceNews: true,
+      openDrawer: true,
+    });
+
+    // Short-circuits immediately on cloud upstream block instead of issuing a second doomed fallback request
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const placeSnap = facade.getSnapshot().countryIntel;
+    expect(placeSnap.isAvailable).toBe(true);
+    expect(placeSnap.isUpstreamBlocked).toBe(true);
+    expect(placeSnap.newsScope).toBe("place");
+    expect(placeSnap.activePlaceQuery).toBe("中鼎集團");
+    expect(placeSnap.externalNewsTargetLabel).toBe("中鼎集團");
+    expect(placeSnap.externalNewsUrl).toBe(zhPortal);
+
+    // Switching scope to country updates the 1-click Google News portal target to Taiwan
+    await facade.setCountryIntelScope("country");
+    const countrySnap = facade.getSnapshot().countryIntel;
+    expect(countrySnap.isUpstreamBlocked).toBe(true);
+    expect(countrySnap.newsScope).toBe("country");
+    expect(countrySnap.externalNewsTargetLabel).toBe("台灣");
+    expect(countrySnap.externalNewsUrl).toBe(
+      "https://news.google.com/search?q=%E5%8F%B0%E7%81%A3&hl=zh-TW&gl=TW&ceid=TW%3Azh-Hant",
+    );
   });
 
   it("enforces strict descending pubDate sort and filters out stale articles beyond the selected time window", () => {

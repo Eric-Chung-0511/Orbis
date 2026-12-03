@@ -69,6 +69,21 @@ export interface GoogleNewsRssClientOptions {
 const BARE_TWO_LETTER_CODE_REGEX = /^[A-Za-z]{2}$/;
 
 /**
+ * Typed error raised when Google News RSS refuses a cloud datacenter egress IP
+ * (typically HTTP 503 or HTTP 429 proxied as HTTP 502 UPSTREAM_ERROR).
+ */
+export class GoogleNewsUpstreamBlockedError extends Error {
+  public readonly statusCode: number;
+  public readonly isUpstreamBlocked = true;
+
+  public constructor(statusCode: number, message: string) {
+    super(message);
+    this.name = "GoogleNewsUpstreamBlockedError";
+    this.statusCode = statusCode;
+  }
+}
+
+/**
  * Layer 3 Specialized Service Tool:
  * Builds locale/topic/time-window-aware Google News RSS URLs (using full
  * localized country names, never bare 2-letter ISO codes) and fetches XML
@@ -434,6 +449,19 @@ export class GoogleNewsRssClient {
       if (!response.ok) {
         if (this.appMode === "pwa" && response.status === 404) {
           return null;
+        }
+        const errorBody = await response.text().catch(() => "");
+        const isUpstreamCloudBlock =
+          response.status === 503 ||
+          response.status === 429 ||
+          (response.status === 502 &&
+            (/HTTP\s*(?:503|429)/i.test(errorBody) ||
+              errorBody.includes("UPSTREAM_ERROR")));
+        if (isUpstreamCloudBlock) {
+          throw new GoogleNewsUpstreamBlockedError(
+            response.status,
+            `Google News RSS upstream blocked cloud proxy request (HTTP ${response.status}).`,
+          );
         }
         throw new Error(
           `News proxy returned HTTP ${response.status} while fetching RSS feed.`,

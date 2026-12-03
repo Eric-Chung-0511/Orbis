@@ -1,4 +1,9 @@
-import type { CountryIntelTimeWindow, NewsHeadlineItem } from "./types.ts";
+import type { CountryCode } from "./place-schema.ts";
+import type {
+  CountryIntelTimeWindow,
+  LocaleCode,
+  NewsHeadlineItem,
+} from "./types.ts";
 
 const GOOGLE_NEWS_RSS_ORIGIN = "https://news.google.com";
 const GOOGLE_NEWS_RSS_PREFIX = "https://news.google.com/rss";
@@ -113,6 +118,62 @@ export function sanitizeExternalHttpsUrl(rawUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+const GOOGLE_NEWS_WEB_EDITIONS: Readonly<
+  Record<LocaleCode, Readonly<Record<string, { hl: string; gl: string; ceid: string }>>>
+> = {
+  "zh-TW": {
+    TW: { hl: "zh-TW", gl: "TW", ceid: "TW:zh-Hant" },
+    HK: { hl: "zh-HK", gl: "HK", ceid: "HK:zh-Hant" },
+  },
+  en: {
+    US: { hl: "en-US", gl: "US", ceid: "US:en" },
+    GB: { hl: "en-GB", gl: "GB", ceid: "GB:en" },
+    CA: { hl: "en-CA", gl: "CA", ceid: "CA:en" },
+    AU: { hl: "en-AU", gl: "AU", ceid: "AU:en" },
+    NZ: { hl: "en-NZ", gl: "NZ", ceid: "NZ:en" },
+    SG: { hl: "en-SG", gl: "SG", ceid: "SG:en" },
+  },
+};
+
+/**
+ * Builds a canonical official Google News web search portal URL
+ * (`https://news.google.com/search?...`) suitable for opening in the user's
+ * browser when inline RSS fetching is unavailable or rate-limited on cloud IPs.
+ */
+export function buildGoogleNewsWebSearchUrl(params: {
+  readonly query: string;
+  readonly locale: LocaleCode;
+  readonly countryCode?: CountryCode | null;
+}): string | null {
+  const cleanQuery = params.query.trim();
+  if (cleanQuery.length === 0) {
+    return null;
+  }
+
+  const normalizedCode = params.countryCode?.trim().toUpperCase() ?? "";
+  const regionalEdition =
+    normalizedCode.length === 2
+      ? GOOGLE_NEWS_WEB_EDITIONS[params.locale][normalizedCode]
+      : undefined;
+
+  const edition =
+    regionalEdition ??
+    (params.locale === "zh-TW"
+      ? { hl: "zh-TW", gl: "TW", ceid: "TW:zh-Hant" }
+      : { hl: "en-US", gl: "US", ceid: "US:en" });
+
+  const searchParams = new URLSearchParams({
+    q: cleanQuery,
+    hl: edition.hl,
+    gl: edition.gl,
+    ceid: edition.ceid,
+  });
+
+  return sanitizeExternalHttpsUrl(
+    `${GOOGLE_NEWS_RSS_ORIGIN}/search?${searchParams.toString()}`,
+  );
 }
 
 function stripCdata(value: string): string {
