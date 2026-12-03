@@ -8,7 +8,7 @@
 
 <h3>
 
-**[🌐 Try Live App & Install Mobile PWA → `orbis-map-sdb.pages.dev`](https://orbis-map-sdb.pages.dev)**
+**[🌐 Try Live App & Install Mobile PWA → `orbis-map-sdb.pages.dev`](orbis.orbis-atlas.workers.dev)**
 
 </h3>
 
