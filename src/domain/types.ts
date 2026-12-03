@@ -401,6 +401,58 @@ export type TranslationKey =
   | "osint.detailCableTitle"
   | "osint.detailLandingTitle"
   | "camera.compassResetAria"
+  | "camera.resetViewAria"
+  | "camera.resetViewShort"
+  | "camera.undoJumpLabel"
+  | "camera.undoJumpAria"
+  | "camera.undoJumpDismissAria"
+  | "guide.openButtonAria"
+  | "guide.mobileMenuLabel"
+  | "guide.openFullFromDock"
+  | "guide.modalTitle"
+  | "guide.modalSubtitle"
+  | "guide.closeAria"
+  | "guide.tabQuickStart"
+  | "guide.tabOuting"
+  | "guide.tabJournal"
+  | "guide.tabAdvanced"
+  | "guide.heroDesc"
+  | "guide.trySampleTitle"
+  | "guide.trySampleDesc"
+  | "guide.trySampleAction"
+  | "guide.tryRulerTitle"
+  | "guide.tryRulerDesc"
+  | "guide.tryRulerAction"
+  | "guide.pwaCardTitle"
+  | "guide.pwaCardDesc"
+  | "guide.pwaIosStep"
+  | "guide.pwaAndroidStep"
+  | "guide.pwaPrivacyNote"
+  | "guide.outingPoiTitle"
+  | "guide.outingPoiDesc"
+  | "guide.outingGpsTitle"
+  | "guide.outingGpsDesc"
+  | "guide.outingRulerTitle"
+  | "guide.outingRulerDesc"
+  | "guide.outingRadarTitle"
+  | "guide.outingRadarDesc"
+  | "guide.journalVisitsTitle"
+  | "guide.journalVisitsDesc"
+  | "guide.journalCheckInTitle"
+  | "guide.journalCheckInDesc"
+  | "guide.journalImportTitle"
+  | "guide.journalImportDesc"
+  | "guide.journalShareTitle"
+  | "guide.journalShareDesc"
+  | "guide.adv3dTitle"
+  | "guide.adv3dDesc"
+  | "guide.advStoryTitle"
+  | "guide.advStoryDesc"
+  | "guide.advIntelTitle"
+  | "guide.advIntelDesc"
+  | "guide.advControlsTitle"
+  | "guide.advControlsDesktop"
+  | "guide.advControlsMobile"
   | "camera.pitchTopDown"
   | "camera.pitch3d"
   | "camera.pitchLow"
@@ -1898,6 +1950,22 @@ export interface UserLocationState {
   readonly updatedAt: string;
 }
 
+export interface PreviousCameraState {
+  readonly center: Coordinates;
+  readonly zoom: number;
+  readonly bearing: number;
+  readonly pitch: number;
+  readonly capturedAtMs: number;
+}
+
+export type SmartViewResetStage = "overview" | "globe";
+
+export interface SmartViewResetResult {
+  readonly stage: SmartViewResetStage;
+  readonly target: CameraTarget;
+  readonly usedFitBounds: boolean;
+}
+
 export interface WorldMapSnapshot {
   readonly appMode: AppMode;
   readonly isReadOnly: boolean;
@@ -1974,6 +2042,8 @@ export interface WorldMapSnapshot {
   readonly userGpsLocation: Coordinates | null;
   readonly userGpsAccuracyMeters: number | null;
   readonly userLocation: UserLocationState | null;
+  readonly previousCameraState: PreviousCameraState | null;
+  readonly mobileSheetCollapseToken: number;
   readonly editorMode: EditorMode;
   readonly draftCoordinates: Coordinates | null;
   readonly isPickCoordinateMode: boolean;

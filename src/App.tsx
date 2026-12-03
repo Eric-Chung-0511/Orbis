@@ -22,6 +22,7 @@ import {
   useWorldMapFacade,
   useWorldMapSnapshot,
 } from "./features/facade-context.tsx";
+import { FeatureGuideModal } from "./features/feature-guide/FeatureGuideModal.tsx";
 import { FilterPanel } from "./features/filter-panel/FilterPanel.tsx";
 import { GlobalSearchModal } from "./features/global-search/GlobalSearchModal.tsx";
 import { ImportWizardModal } from "./features/import-wizard/ImportWizardModal.tsx";
@@ -46,6 +47,7 @@ export function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [quickAddModalOpen, setQuickAddModalOpen] = useState(false);
+  const [featureGuideOpen, setFeatureGuideOpen] = useState(false);
   const [toolbarHeightPx, setToolbarHeightPx] = useState<number | undefined>(
     undefined,
   );
@@ -240,7 +242,7 @@ export function App() {
         />
       )}
 
-      <MapViewport />
+      <MapViewport onOpenFeatureGuide={() => setFeatureGuideOpen(true)} />
 
       {/* Responsive Shell: Desktop (>= 768px) supports independent panel minimize + floating edge icons; Mobile (< 768px) uses MobileTopBar + Bottom Sheet */}
       {isMobile ? (
@@ -250,6 +252,7 @@ export function App() {
             onOpenImportModal={() => setImportModalOpen(true)}
             onOpenShareModal={() => setShareModalOpen(true)}
             onOpenQuickCheckIn={() => setQuickAddModalOpen(true)}
+            onOpenFeatureGuide={() => setFeatureGuideOpen(true)}
           />
           <MobileBottomSheetController
             onOpenQuickCheckIn={() => setQuickAddModalOpen(true)}
@@ -269,6 +272,7 @@ export function App() {
             onOpenSearchModal={() => setSearchModalOpen(true)}
             onOpenImportModal={() => setImportModalOpen(true)}
             onOpenShareModal={() => setShareModalOpen(true)}
+            onOpenFeatureGuide={() => setFeatureGuideOpen(true)}
             isAnalyticsMinimized={desktopMinimized.analytics}
             onRestoreAnalytics={() => {
               setDesktopRestoreSnapshot(null);
@@ -375,6 +379,11 @@ export function App() {
       <GlobalSearchModal
         isOpen={searchModalOpen}
         onClose={() => setSearchModalOpen(false)}
+      />
+
+      <FeatureGuideModal
+        isOpen={featureGuideOpen}
+        onClose={() => setFeatureGuideOpen(false)}
       />
 
       {!isReadOnly && (

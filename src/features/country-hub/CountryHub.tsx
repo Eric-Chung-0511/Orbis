@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Globe2,
+  HelpCircle,
   Languages,
   Newspaper,
   Plus,
@@ -50,6 +51,7 @@ interface CountryHubProps {
   readonly onOpenSearchModal: () => void;
   readonly onOpenImportModal: () => void;
   readonly onOpenShareModal: () => void;
+  readonly onOpenFeatureGuide: () => void;
   readonly isAnalyticsMinimized?: boolean;
   readonly onRestoreAnalytics?: () => void;
 }
@@ -60,6 +62,7 @@ export function CountryHub({
   onOpenSearchModal,
   onOpenImportModal,
   onOpenShareModal,
+  onOpenFeatureGuide,
   isAnalyticsMinimized = false,
   onRestoreAnalytics,
 }: CountryHubProps) {
@@ -447,6 +450,20 @@ export function CountryHub({
             {translations["locale.shortEn"]}
           </button>
         </div>
+
+        <button
+          type="button"
+          data-testid="desktop-feature-guide-button"
+          onClick={() => {
+            setActiveDropdown("none");
+            onOpenFeatureGuide();
+          }}
+          title={translations["guide.openButtonAria"]}
+          aria-label={translations["guide.openButtonAria"]}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/92 text-sky-300 shadow-xl backdrop-blur-xl transition hover:border-sky-400/50 hover:bg-slate-800 hover:text-sky-100"
+        >
+          <HelpCircle className="h-4 w-4" />
+        </button>
 
         {!isReadOnly && (
           <button

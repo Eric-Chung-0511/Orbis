@@ -68,9 +68,11 @@ export function MobileBottomSheetController({
     rightDrawerTab,
     webcams,
     story,
+    mobileSheetCollapseToken,
   } = useWorldMapSnapshot();
 
   const [snap, setSnap] = useState<MobileSheetSnap>("peek");
+  const prevCollapseTokenRef = useRef<number>(mobileSheetCollapseToken);
   const prevPanelRef = useRef<ActiveMobilePanel>("places");
   const prevSelectedPlaceIdRef = useRef<string | null>(null);
   const prevInspectedIdRef = useRef<string | null>(null);
@@ -182,6 +184,14 @@ export function MobileBottomSheetController({
     selectedPlaceId,
     webcams.selectedWebcamId,
   ]);
+
+  // Collapse sheet cleanly to peek height whenever Smart View Reset runs
+  useEffect(() => {
+    if (mobileSheetCollapseToken !== prevCollapseTokenRef.current) {
+      prevCollapseTokenRef.current = mobileSheetCollapseToken;
+      setSnap("peek");
+    }
+  }, [mobileSheetCollapseToken]);
 
   // Hide sheet cleanly when Story Mode cinema overlay is active
   if (story.isActive) {

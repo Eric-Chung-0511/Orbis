@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import {
   BarChart3,
+  BookOpen,
   Building2,
   Check,
   ChevronDown,
@@ -41,21 +42,24 @@ interface MobileTopBarProps {
   readonly onOpenImportModal: () => void;
   readonly onOpenShareModal: () => void;
   readonly onOpenQuickCheckIn: () => void;
+  readonly onOpenFeatureGuide: () => void;
 }
 
 type MobileToolbarMenu = "none" | "workspace" | "layers" | "more";
 
 /**
  * Compact mobile-only top action bar (`< 768px`) that respects the iPhone
- * top Dynamic Island / Live Activity safe area (`calc(max(env(safe-area-inset-top, 12px), 12px) + 10px)`),
- * enforces 44x44px touch targets with horizontal safe-area insets, and
- * keeps dropdown popovers on `UI_Z_INDEX.DROPDOWNS` via PortalPopover.
+ * top Dynamic Island / Live Activity safe area (`calc(max(env(safe-area-inset-top, 12px), 12px) + 14px)`),
+ * keeps overflow visible with vertical padding so button borders and glows never
+ * blur or clip, enforces 44x44px touch targets with horizontal safe-area insets,
+ * and keeps dropdown popovers on `UI_Z_INDEX.DROPDOWNS` via PortalPopover.
  */
 export function MobileTopBar({
   onOpenSearchModal,
   onOpenImportModal,
   onOpenShareModal,
   onOpenQuickCheckIn,
+  onOpenFeatureGuide,
 }: MobileTopBarProps) {
   const [openMenu, setOpenMenu] = useState<MobileToolbarMenu>("none");
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
@@ -109,13 +113,27 @@ export function MobileTopBar({
         width: "100%",
         maxWidth: "100vw",
         boxSizing: "border-box",
-        paddingTop: "calc(max(env(safe-area-inset-top, 12px), 12px) + 10px)",
+        overflow: "visible",
+        paddingTop: "calc(max(env(safe-area-inset-top, 12px), 12px) + 14px)",
         paddingLeft: "calc(max(env(safe-area-inset-left, 0px), 12px))",
         paddingRight: "calc(max(env(safe-area-inset-right, 0px), 12px))",
       }}
-      className={`pointer-events-none fixed top-0 right-0 left-0 ${UI_Z_INDEX.TOP_TOOLBAR} pb-2`}
+      className={`pointer-events-none fixed top-0 right-0 left-0 ${UI_Z_INDEX.TOP_TOOLBAR} overflow-visible pb-2`}
     >
-      <div className="pointer-events-auto flex w-full min-w-0 items-center justify-between gap-1.5">
+      {/* Subtle non-blocking status-bar scrim strictly beneath toolbar buttons */}
+      <div
+        aria-hidden="true"
+        data-testid="mobile-top-scrim"
+        style={{
+          height: "calc(max(env(safe-area-inset-top, 12px), 12px) + 10px)",
+        }}
+        className="pointer-events-none absolute top-0 right-0 left-0 z-0 bg-gradient-to-b from-slate-950/65 to-transparent"
+      />
+
+      <div
+        style={{ paddingBlock: "4px" }}
+        className="pointer-events-auto relative z-10 flex w-full min-w-0 items-center justify-between gap-1.5 overflow-visible"
+      >
         {/* Left: Flexible Workspace Picker (single-line ellipsis, never pushes right buttons off-screen) */}
         <button
           ref={workspaceTriggerRef}
@@ -125,7 +143,7 @@ export function MobileTopBar({
           aria-expanded={openMenu === "workspace"}
           aria-label={translations["workspace.switchAria"]}
           style={{ flex: "1 1 auto", minWidth: 0 }}
-          className="mobile-touch-target inline-flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-2xl border border-slate-700/80 bg-slate-900/92 px-2.5 text-xs font-semibold text-slate-100 shadow-xl backdrop-blur-xl active:bg-slate-800"
+          className="mobile-touch-target inline-flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-2xl border border-slate-600/85 bg-slate-900/94 px-2.5 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md active:bg-slate-800"
         >
           <Globe2 className="h-4 w-4 shrink-0 text-sky-400" />
           <span className="min-w-0 flex-1 truncate text-left">
@@ -145,7 +163,7 @@ export function MobileTopBar({
         </button>
 
         {/* Right: Streamlined Essential 44x44 Touch Controls with 6px spacing */}
-        <div className="flex shrink-0 items-center gap-[6px]">
+        <div className="flex shrink-0 items-center gap-[6px] overflow-visible">
           <button
             type="button"
             onClick={() => {
@@ -153,7 +171,7 @@ export function MobileTopBar({
               onOpenSearchModal();
             }}
             aria-label={translations["search.button"]}
-            className="mobile-touch-target inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-700/80 bg-slate-900/92 text-sky-300 shadow-xl backdrop-blur-xl active:bg-slate-800"
+            className="mobile-touch-target inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-600/85 bg-slate-900/94 text-sky-300 shadow-lg backdrop-blur-md active:bg-slate-800"
           >
             <Search className="h-4 w-4" />
           </button>
@@ -167,10 +185,10 @@ export function MobileTopBar({
             }}
             aria-label={translations["nearby.title"]}
             title={translations["nearby.title"]}
-            className={`mobile-touch-target relative inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-xl backdrop-blur-xl active:bg-slate-800 ${
+            className={`mobile-touch-target relative inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md active:bg-slate-800 ${
               nearby.isOpen || nearby.results.length > 0
-                ? "border-sky-400/60 bg-sky-500/25 text-sky-100"
-                : "border-slate-700/80 bg-slate-900/92 text-cyan-300"
+                ? "border-sky-400/65 bg-sky-500/25 text-sky-100"
+                : "border-slate-600/85 bg-slate-900/94 text-cyan-300"
             }`}
           >
             <Radar className="h-4 w-4" />
@@ -185,13 +203,13 @@ export function MobileTopBar({
             onClick={() => toggleMenu("layers")}
             aria-expanded={openMenu === "layers"}
             aria-label={translations["mobile.mapControlsAria"]}
-            className={`mobile-touch-target relative inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-xl backdrop-blur-xl active:bg-slate-800 ${
+            className={`mobile-touch-target relative inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md active:bg-slate-800 ${
               openMenu === "layers" ||
               basemapMode !== "dark" ||
               deckLens !== "none" ||
               activeOsintCount > 0
-                ? "border-cyan-400/55 bg-cyan-500/20 text-cyan-200"
-                : "border-slate-700/80 bg-slate-900/92 text-slate-200"
+                ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
+                : "border-slate-600/85 bg-slate-900/94 text-slate-200"
             }`}
           >
             <Layers className="h-4 w-4" />
@@ -208,7 +226,7 @@ export function MobileTopBar({
                 onOpenQuickCheckIn();
               }}
               aria-label={translations["quickAdd.modalTitle"]}
-              className="mobile-touch-target inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-400/45 bg-emerald-500/20 text-emerald-200 shadow-xl backdrop-blur-xl active:bg-emerald-500/30"
+              className="mobile-touch-target inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-400/55 bg-emerald-500/22 text-emerald-200 shadow-lg backdrop-blur-md active:bg-emerald-500/30"
             >
               <Plus className="h-5 w-5" />
             </button>
@@ -220,10 +238,10 @@ export function MobileTopBar({
             onClick={() => toggleMenu("more")}
             aria-expanded={openMenu === "more"}
             aria-label={translations["mobile.moreToolsAria"]}
-            className={`mobile-touch-target inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-xl backdrop-blur-xl active:bg-slate-800 ${
+            className={`mobile-touch-target inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-lg backdrop-blur-md active:bg-slate-800 ${
               openMenu === "more"
-                ? "border-sky-400/55 bg-sky-500/20 text-sky-100"
-                : "border-slate-700/80 bg-slate-900/92 text-slate-200"
+                ? "border-sky-400/60 bg-sky-500/20 text-sky-100"
+                : "border-slate-600/85 bg-slate-900/94 text-slate-200"
             }`}
           >
             <MoreHorizontal className="h-5 w-5" />
@@ -633,6 +651,19 @@ export function MobileTopBar({
         ariaLabel={translations["mobile.moreToolsAria"]}
         className="w-56 space-y-1.5 rounded-2xl border border-slate-700/90 bg-slate-900/98 p-2.5 text-xs shadow-2xl backdrop-blur-xl"
       >
+        <button
+          type="button"
+          data-testid="mobile-feature-guide-button"
+          onClick={() => {
+            setOpenMenu("none");
+            onOpenFeatureGuide();
+          }}
+          className="flex min-h-[44px] w-full items-center gap-2 rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 font-semibold text-sky-100 active:bg-sky-500/25"
+        >
+          <BookOpen className="h-4 w-4 text-sky-300" />
+          <span>{translations["guide.mobileMenuLabel"]}</span>
+        </button>
+
         <button
           type="button"
           onClick={() => {

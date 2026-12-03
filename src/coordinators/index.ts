@@ -2,7 +2,12 @@ export { CountryHubRegistry } from "./CountryHubRegistry.ts";
 export { FilterSearchCoordinator } from "./FilterSearchCoordinator.ts";
 export { PlaceRepositoryManager } from "./PlaceRepositoryManager.ts";
 export type { NormalizedRepositoryError } from "./PlaceRepositoryManager.ts";
-export { MapEngineCoordinator } from "./MapEngineCoordinator.ts";
+export {
+  MapEngineCoordinator,
+  DEFAULT_TAIWAN_OVERVIEW_CAMERA,
+  GLOBAL_3D_RESET_CAMERA,
+  SMART_RESET_DOUBLE_TAP_WINDOW_MS,
+} from "./MapEngineCoordinator.ts";
 export type {
   MapInteractionCallbacks,
   MapEngineCoordinatorDeps,

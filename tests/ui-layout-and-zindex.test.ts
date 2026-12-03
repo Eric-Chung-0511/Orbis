@@ -176,14 +176,18 @@ describe("UI Layout, macOS Tauri Titlebar Safe Area & Z-Index Hierarchy", () => 
     expect(mapSurfaceSrc).toContain("touchPitch: true");
     expect(mapSurfaceSrc).toContain("dragPan: true");
 
-    // Verify iPhone Dynamic Island + Live Activity breathing buffer & right-edge overflow protection
+    // Verify iPhone Dynamic Island + Live Activity breathing buffer, unclipped top borders & right-edge overflow protection
     const mobileTopBarSrc = readFileSync(
       path.join(ROOT_DIR, "src/features/mobile-shell/MobileTopBar.tsx"),
       "utf8",
     );
     expect(mobileTopBarSrc).toContain(
-      "calc(max(env(safe-area-inset-top, 12px), 12px) + 10px)",
+      "calc(max(env(safe-area-inset-top, 12px), 12px) + 14px)",
     );
+    expect(mobileTopBarSrc).toContain('overflow: "visible"');
+    expect(mobileTopBarSrc).toContain('paddingBlock: "4px"');
+    expect(mobileTopBarSrc).toContain('data-testid="mobile-top-scrim"');
+    expect(mobileTopBarSrc).toContain("pointer-events-none absolute top-0 right-0 left-0 z-0");
     expect(mobileTopBarSrc).toContain('maxWidth: "100vw"');
     expect(mobileTopBarSrc).toContain('boxSizing: "border-box"');
     expect(mobileTopBarSrc).toContain(

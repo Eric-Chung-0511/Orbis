@@ -93,12 +93,14 @@ import type {
   PhotoIngestDraft,
   PlaceCategoryFilter,
   PlaceStatusFilter,
+  PreviousCameraState,
   ProjectionMode,
   ReadOnlySnapshotBundle,
   ReverseGeocodingPrefill,
   RightDrawerTab,
   SavedNearbyPlaceItem,
   SelectedTrackInfo,
+  SmartViewResetResult,
   SnapshotExportOptions,
   SpatialQueryTelemetry,
   SpatialToolMode,
@@ -198,6 +200,10 @@ export class WorldMapFacade {
   private userGpsLocation: Coordinates | null = null;
   private userGpsAccuracyMeters: number | null = null;
   private userLocation: UserLocationState | null = null;
+  private previousCameraState: PreviousCameraState | null = null;
+  private previousCameraDismissTimer: ReturnType<typeof setTimeout> | null =
+    null;
+  private mobileSheetCollapseToken = 0;
   private lastRandomPickedPlaceId: string | null = null;
   private tracksVisible = true;
   private selectedTrack: SelectedTrackInfo | null = null;
@@ -1721,6 +1727,7 @@ export class WorldMapFacade {
       isLoadingWiki: eligibleForWiki,
     };
 
+    this.recordPreviousCameraBeforeJump();
     const seq = ++this.inspectionSequence;
     this.mapCoordinator.setInspectionPin?.({
       coordinates: initial.coordinates,
@@ -1782,6 +1789,7 @@ export class WorldMapFacade {
     );
     this.inspectedLocation = initial;
 
+    this.recordPreviousCameraBeforeJump();
     const seq = ++this.inspectionSequence;
     this.mapCoordinator.setInspectionPin?.({
       coordinates: initial.coordinates,
@@ -2673,6 +2681,102 @@ export class WorldMapFacade {
     this.mapCoordinator.resetNorth();
     this.currentBearing = 0;
     this.publish();
+  }
+
+  /**
+   * Two-stage Smart View Reset:
+   * - Stage 1: Fits all places in the active workspace (`bearing: 0, pitch: 0`),
+   *   or flies to the north-up Taiwan overview (`[120.96, 23.75], zoom: 6.8`)
+   *   when the workspace is empty.
+   * - Stage 2: When already near the overview (or pressed again shortly after),
+   *   smoothly zooms out to the full north-up 3D Globe (`zoom: 1.5`).
+   * Also clears ephemeral inspection pins and collapses the mobile bottom sheet
+   * to peek height so the overview is unobstructed.
+   */
+  public smartResetView(): SmartViewResetResult {
+    this.clearErrors();
+    this.closeMapContextMenu();
+    this.setPickCoordinateModeInternal(false);
+    this.inspectionSequence += 1;
+    this.inspectedLocation = null;
+    this.mapCoordinator.setInspectionPin?.(null);
+    this.selectedPlaceId = null;
+    this.lastRandomPickedPlaceId = null;
+    this.selectedTrack = null;
+    this.editorMode = "closed";
+    this.mapCoordinator.setSelectedPlaceId?.(null);
+    this.nearbyDiscoveryCoordinator.setOpen(false);
+    this.mobileSheetCollapseToken += 1;
+
+    const places = this.placeRepository.getAllPlaces();
+    const result = this.mapCoordinator.smartResetView(places, {
+      userGpsLocation: this.userGpsLocation,
+    });
+    this.previousCameraState =
+      this.mapCoordinator.getPreviousCameraState?.() ?? null;
+    if (this.previousCameraState) {
+      this.armPreviousCameraDismissTimer();
+    }
+    this.currentBearing = 0;
+    this.currentPitch = 0;
+    this.publish();
+    return result;
+  }
+
+  /**
+   * Smoothly flies back to the pre-jump camera snapshot captured before the
+   * latest map tap, search selection, random pick, or Smart View Reset.
+   */
+  public restorePreviousCamera(): boolean {
+    this.clearPreviousCameraDismissTimer();
+    const restored = this.mapCoordinator.restorePreviousCameraState?.() ?? null;
+    this.previousCameraState = null;
+    if (restored) {
+      this.currentBearing = Math.round(restored.bearing);
+      this.currentPitch = Math.round(restored.pitch);
+    }
+    this.publish();
+    return restored !== null;
+  }
+
+  /**
+   * Dismisses the "Back to previous view" pill without moving the camera.
+   */
+  public dismissPreviousCameraUndo(): void {
+    this.clearPreviousCameraDismissTimer();
+    this.mapCoordinator.clearPreviousCameraState?.();
+    if (this.previousCameraState !== null) {
+      this.previousCameraState = null;
+      this.publish();
+    }
+  }
+
+  private recordPreviousCameraBeforeJump(): void {
+    const captured = this.mapCoordinator.capturePreviousCameraState?.() ?? null;
+    if (!captured) {
+      return;
+    }
+    this.previousCameraState = captured;
+    this.armPreviousCameraDismissTimer();
+  }
+
+  private armPreviousCameraDismissTimer(): void {
+    this.clearPreviousCameraDismissTimer();
+    this.previousCameraDismissTimer = setTimeout(() => {
+      this.previousCameraDismissTimer = null;
+      this.mapCoordinator.clearPreviousCameraState?.();
+      if (this.previousCameraState !== null) {
+        this.previousCameraState = null;
+        this.publish();
+      }
+    }, 12_000);
+  }
+
+  private clearPreviousCameraDismissTimer(): void {
+    if (this.previousCameraDismissTimer !== null) {
+      clearTimeout(this.previousCameraDismissTimer);
+      this.previousCameraDismissTimer = null;
+    }
   }
 
   public zoomInCamera(): void {
@@ -3694,6 +3798,7 @@ export class WorldMapFacade {
   public unmountMap(): void {
     this.isMapReady = false;
     this.deckHoverTooltip = null;
+    this.clearPreviousCameraDismissTimer();
     this.mapCoordinator.unmount();
   }
 
@@ -3893,6 +3998,7 @@ export class WorldMapFacade {
       return null;
     }
 
+    this.recordPreviousCameraBeforeJump();
     this.selectedPlaceId = chosen.id;
     this.inspectionSequence += 1;
     this.inspectedLocation = null;
@@ -4154,6 +4260,7 @@ export class WorldMapFacade {
     if (!picked) {
       return null;
     }
+    this.recordPreviousCameraBeforeJump();
     this.nearbyDiscoveryCoordinator.setOpen(false);
     this.lastRandomPickedPlaceId = picked.id;
     this.selectPlace(picked.id);
@@ -4786,6 +4893,8 @@ export class WorldMapFacade {
       userGpsLocation: this.userGpsLocation,
       userGpsAccuracyMeters: this.userGpsAccuracyMeters,
       userLocation: this.userLocation,
+      previousCameraState: this.previousCameraState,
+      mobileSheetCollapseToken: this.mobileSheetCollapseToken,
       editorMode: this.editorMode,
       draftCoordinates: this.draftCoordinates,
       isPickCoordinateMode: this.isPickCoordinateMode,

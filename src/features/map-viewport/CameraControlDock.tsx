@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  Globe2,
   HelpCircle,
   Loader2,
   LocateFixed,
@@ -22,10 +23,12 @@ const PITCH_PRESETS = [
 
 interface CameraControlDockProps {
   readonly compactMobile?: boolean;
+  readonly onOpenFeatureGuide?: () => void;
 }
 
 export function CameraControlDock({
   compactMobile = false,
+  onOpenFeatureGuide,
 }: CameraControlDockProps = {}) {
   const facade = useWorldMapFacade();
   const { currentPitch, currentBearing, translations } = useWorldMapSnapshot();
@@ -110,6 +113,19 @@ export function CameraControlDock({
 
           <button
             type="button"
+            onClick={() => facade.smartResetView()}
+            data-testid="mobile-smart-reset-view-button"
+            title={translations["camera.resetViewAria"]}
+            aria-label={translations["camera.resetViewAria"]}
+            className="mobile-touch-target inline-flex h-11 w-11 items-center justify-center rounded-xl text-sky-300 transition active:bg-slate-800"
+          >
+            <Globe2 className="h-4 w-4" />
+          </button>
+
+          <div className="h-px w-6 bg-slate-700/70" />
+
+          <button
+            type="button"
             onClick={() => facade.resetCameraNorth()}
             title={facade.t("camera.compassResetAria", { deg: normalizedBearing })}
             aria-label={facade.t("camera.compassResetAria", {
@@ -181,6 +197,19 @@ export function CameraControlDock({
 
       {/* Compass Reset-to-North + Zoom +/- + Gesture Help (?) */}
       <div className="flex items-center gap-1 rounded-xl border border-slate-700/75 bg-slate-900/90 p-1 shadow-xl backdrop-blur-md">
+        <button
+          type="button"
+          onClick={() => facade.smartResetView()}
+          data-testid="desktop-smart-reset-view-button"
+          title={translations["camera.resetViewAria"]}
+          aria-label={translations["camera.resetViewAria"]}
+          className="rounded-lg p-1.5 text-sky-300 transition hover:bg-slate-800 hover:text-sky-100"
+        >
+          <Globe2 className="h-3.5 w-3.5" />
+        </button>
+
+        <div className="h-4 w-px bg-slate-700/70" />
+
         <button
           type="button"
           onClick={() => facade.resetCameraNorth()}
@@ -260,6 +289,19 @@ export function CameraControlDock({
           <li>• {translations["camera.helpContext"]}</li>
           <li>• {translations["camera.helpShortcuts"]}</li>
         </ul>
+        {onOpenFeatureGuide && (
+          <button
+            type="button"
+            data-testid="dock-open-feature-guide-button"
+            onClick={() => {
+              setHelpOpen(false);
+              onOpenFeatureGuide();
+            }}
+            className="mt-2.5 inline-flex w-full items-center justify-center rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25 hover:text-white"
+          >
+            {translations["guide.openFullFromDock"]}
+          </button>
+        )}
       </PortalPopover>
     </div>
   );

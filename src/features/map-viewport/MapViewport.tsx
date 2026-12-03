@@ -38,6 +38,7 @@ import { DistanceRulerCard } from "./DistanceRulerCard.tsx";
 import { LensController } from "./LensController.tsx";
 import { MapContextMenu } from "./MapContextMenu.tsx";
 import { TrackFeatureCard } from "./TrackFeatureCard.tsx";
+import { UndoCameraJumpPill } from "./UndoCameraJumpPill.tsx";
 
 const IMAGE_FILE_PATTERN = /\.(jpe?g|png|webp|heic|heif)$/i;
 
@@ -48,7 +49,11 @@ function extractDroppedImageFiles(dataTransfer: DataTransfer): File[] {
   );
 }
 
-export function MapViewport() {
+interface MapViewportProps {
+  readonly onOpenFeatureGuide?: () => void;
+}
+
+export function MapViewport({ onOpenFeatureGuide }: MapViewportProps = {}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const basemapTriggerRef = useRef<HTMLButtonElement | null>(null);
   const dragDepthRef = useRef(0);
@@ -700,8 +705,14 @@ export function MapViewport() {
         </div>
       )}
 
+      {/* Undo Last Camera Jump Pill (auto-dismisses after 12s, zero obstruction) */}
+      <UndoCameraJumpPill isMobile={isMobile} />
+
       {/* Bottom-Right Intuitive 3D Camera Controls (Desktop full dock / Mobile compact touch stack) */}
-      <CameraControlDock compactMobile={isMobile} />
+      <CameraControlDock
+        compactMobile={isMobile}
+        onOpenFeatureGuide={onOpenFeatureGuide}
+      />
 
       {/* Dynamic Metric Map Scale Bar (zero external APIs, Web Mercator latitude-adjusted) */}
       <div

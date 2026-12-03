@@ -1,3 +1,10 @@
+import {
+  DEFAULT_TAIWAN_OVERVIEW_CAMERA,
+  GLOBAL_3D_RESET_CAMERA,
+  resolveBrowserTimeZone,
+  resolveGlobeResetCamera,
+  resolveRegionalOverviewFromTimeZone,
+} from "../domain/regional-overview.ts";
 import type {
   Coordinates,
   CountryCode,
@@ -22,8 +29,10 @@ import type {
   OsintOverlayRenderData,
   OsintSelectedFeature,
   OverlayWorkspaceDataset,
+  PreviousCameraState,
   ProjectionMode,
   SelectedTrackInfo,
+  SmartViewResetResult,
   SpatialOverlayFeatureCollection,
   StoryOverlayRenderData,
   TripOverlayRenderData,
@@ -114,6 +123,22 @@ export interface MapEngineCoordinatorDeps {
   readonly initialLocale?: LocaleCode;
 }
 
+export { DEFAULT_TAIWAN_OVERVIEW_CAMERA, GLOBAL_3D_RESET_CAMERA };
+
+export const SMART_RESET_DOUBLE_TAP_WINDOW_MS = 6_000;
+export const SMART_RESET_GPS_CITY_ZOOM = 11.5;
+
+export interface SmartResetViewOptions {
+  readonly nowMs?: number;
+  readonly userGpsLocation?: Coordinates | null;
+  readonly timeZone?: string | null;
+}
+
+function normalizeBearingDeltaDeg(bearing: number): number {
+  const normalized = (((bearing % 360) + 540) % 360) - 180;
+  return Math.abs(normalized);
+}
+
 /**
  * Layer 2 Coordinator:
  * Orchestrates MapLibre initialization, 2D data layers, offline country choropleth,
@@ -146,6 +171,8 @@ export class MapEngineCoordinator {
   };
   private visualMode: VisualMode = "both";
   private ready = false;
+  private previousCameraState: PreviousCameraState | null = null;
+  private lastSmartResetOverviewAtMs = 0;
 
   public constructor(deps: MapEngineCoordinatorDeps = {}) {
     this.surface = deps.surface ?? new MapSurface();
@@ -654,6 +681,176 @@ export class MapEngineCoordinator {
 
   public getLiveCameraState(): LiveCameraState {
     return this.cameraController.getLiveCameraState();
+  }
+
+  /**
+   * Captures the current live camera orientation before a programmatic jump
+   * (`flyTo` / `fitBounds`) so the user can return with a single tap.
+   */
+  public capturePreviousCameraState(
+    nowMs = Date.now(),
+  ): PreviousCameraState {
+    const live = this.cameraController.getLiveCameraState();
+    this.previousCameraState = {
+      center: [live.lng, live.lat],
+      zoom: live.zoom,
+      bearing: live.bearing,
+      pitch: live.pitch,
+      capturedAtMs: nowMs,
+    };
+    return this.previousCameraState;
+  }
+
+  public getPreviousCameraState(): PreviousCameraState | null {
+    return this.previousCameraState;
+  }
+
+  public clearPreviousCameraState(): void {
+    this.previousCameraState = null;
+  }
+
+  /**
+   * Smoothly flies back to the captured pre-jump camera snapshot and clears it.
+   */
+  public restorePreviousCameraState(): PreviousCameraState | null {
+    if (!this.previousCameraState) {
+      return null;
+    }
+    const target = this.previousCameraState;
+    this.previousCameraState = null;
+    this.cameraController.flyTo({
+      center: target.center,
+      zoom: target.zoom,
+      bearing: target.bearing,
+      pitch: target.pitch,
+      durationMs: 950,
+    });
+    return target;
+  }
+
+  /**
+   * Two-stage globally-aware Smart View Reset (zero API calls, zero tracking):
+   * - Stage 1 ("overview"):
+   *   1. Workspace has `>= 1` places -> `fitBounds` framing all places (`bearing: 0, pitch: 0`).
+   *   2. Workspace has `0` places + active on-device `userGpsLocation` -> returns
+   *      to the user's current city overview (`zoom: 11.5, bearing: 0, pitch: 0`).
+   *   3. Workspace has `0` places + no GPS -> offline IANA timezone regional overview
+   *      (e.g., Taiwan, Japan, US, Europe, Australia).
+   * - Stage 2 ("globe"): When already near the Stage 1 overview (or tapped a
+   *   second time within the double-tap window), smoothly zooms out to the full
+   *   north-up 3D Globe (`zoom: 1.5, bearing: 0, pitch: 0`) oriented toward the
+   *   user's hemisphere.
+   */
+  public smartResetView(
+    places: readonly PlaceFeature[],
+    optionsOrNowMs?: number | SmartResetViewOptions,
+  ): SmartViewResetResult {
+    const opts: SmartResetViewOptions =
+      typeof optionsOrNowMs === "number"
+        ? { nowMs: optionsOrNowMs }
+        : (optionsOrNowMs ?? {});
+    const nowMs = opts.nowMs ?? Date.now();
+    const userGpsLocation = opts.userGpsLocation ?? null;
+    const resolvedTimeZone =
+      opts.timeZone !== undefined ? opts.timeZone : resolveBrowserTimeZone();
+
+    const live = this.cameraController.getLiveCameraState();
+    this.capturePreviousCameraState(nowMs);
+
+    const isFlatNorthUp =
+      normalizeBearingDeltaDeg(live.bearing) <= 10 && live.pitch <= 12;
+
+    let isNearOverview = false;
+    let overviewTarget: CameraTarget =
+      resolveRegionalOverviewFromTimeZone(resolvedTimeZone);
+
+    if (places.length >= 1) {
+      let minLng = Infinity;
+      let maxLng = -Infinity;
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      for (const place of places) {
+        const [lng, lat] = place.geometry.coordinates;
+        if (lng < minLng) minLng = lng;
+        if (lng > maxLng) maxLng = lng;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      }
+      const midLng = Number(((minLng + maxLng) / 2).toFixed(5));
+      const midLat = Number(((minLat + maxLat) / 2).toFixed(5));
+      overviewTarget = {
+        center: [midLng, midLat],
+        zoom: places.length === 1 ? 10 : 8,
+        bearing: 0,
+        pitch: 0,
+        durationMs: 1100,
+      };
+      const span = Math.max(maxLng - minLng, maxLat - minLat);
+      const centerTol = Math.max(0.18, span * 0.45);
+      isNearOverview =
+        isFlatNorthUp &&
+        live.zoom > 2.4 &&
+        Math.abs(live.lng - midLng) <= centerTol &&
+        Math.abs(live.lat - midLat) <= centerTol;
+    } else if (userGpsLocation) {
+      overviewTarget = {
+        center: userGpsLocation,
+        zoom: SMART_RESET_GPS_CITY_ZOOM,
+        bearing: 0,
+        pitch: 0,
+        durationMs: 1100,
+      };
+      isNearOverview =
+        isFlatNorthUp &&
+        Math.abs(live.lng - userGpsLocation[0]) <= 0.15 &&
+        Math.abs(live.lat - userGpsLocation[1]) <= 0.15 &&
+        Math.abs(live.zoom - SMART_RESET_GPS_CITY_ZOOM) <= 1.5;
+    } else {
+      isNearOverview =
+        isFlatNorthUp &&
+        Math.abs(live.lng - overviewTarget.center[0]) <= 2.2 &&
+        Math.abs(live.lat - overviewTarget.center[1]) <= 2.2 &&
+        Math.abs(live.zoom - overviewTarget.zoom) <= 1.2;
+    }
+
+    const withinDoubleTapWindow =
+      this.lastSmartResetOverviewAtMs > 0 &&
+      nowMs - this.lastSmartResetOverviewAtMs <= SMART_RESET_DOUBLE_TAP_WINDOW_MS;
+
+    if ((isNearOverview || withinDoubleTapWindow) && live.zoom > 2.2) {
+      this.lastSmartResetOverviewAtMs = 0;
+      const globeTarget = resolveGlobeResetCamera(overviewTarget.center[0]);
+      this.cameraController.flyTo(globeTarget);
+      return {
+        stage: "globe",
+        target: globeTarget,
+        usedFitBounds: false,
+      };
+    }
+
+    this.lastSmartResetOverviewAtMs = nowMs;
+
+    if (places.length >= 1) {
+      this.cameraController.fitToFeatures(places, {
+        padding: { top: 96, bottom: 132, left: 48, right: 64 },
+        bearing: 0,
+        pitch: 0,
+        maxZoom: 14,
+        durationMs: 1100,
+      });
+      return {
+        stage: "overview",
+        target: overviewTarget,
+        usedFitBounds: true,
+      };
+    }
+
+    this.cameraController.flyTo(overviewTarget);
+    return {
+      stage: "overview",
+      target: overviewTarget,
+      usedFitBounds: false,
+    };
   }
 
   public async captureCleanPng(
