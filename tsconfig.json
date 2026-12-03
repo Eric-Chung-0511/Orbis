@@ -20,6 +20,8 @@
   "include": [
     "src",
     "server",
+    "functions",
+    "worker",
     "scripts",
     "tests",
     "vite.config.ts",
