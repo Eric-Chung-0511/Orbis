@@ -400,4 +400,50 @@ describe("User Location Marker & GPS Accuracy Halo", () => {
     expect(dockSource).not.toContain("watchPosition");
     expect(dockSource).toContain("position.coords.accuracy");
   });
+
+  it("adapts user location marker to compact macro dot at 3D globe zoom (< 5.5) and restores full pill on zoom-in", () => {
+    const harness = createFakeUserLocationHarness();
+    let currentZoom = 16;
+    const zoomListeners = new Set<() => void>();
+    harness.map.getZoom = () => currentZoom;
+    harness.map.on = (_type, listener) => {
+      zoomListeners.add(listener);
+    };
+    harness.map.off = (_type, listener) => {
+      zoomListeners.delete(listener);
+    };
+
+    const renderer = new UserLocationLayerRenderer(harness.surface, {
+      initialLocale: "zh-TW",
+      markerFactory: harness.markerFactory,
+      createElement: createFakeElement,
+    });
+
+    renderer.setUserLocation([121.5228, 25.1126], 25);
+    const markerEl = harness.createdMarkers[0]!.element;
+    expect(renderer.isMacroZoomMode()).toBe(false);
+    expect(markerEl.attributes["data-zoom-mode"]).toBe("detail");
+    expect(markerEl.className).toBe("orbis-user-location-marker");
+
+    // Zoom out to 3D Globe (zoom 1.5) -> switches to subtle macro dot (hides text pill)
+    currentZoom = 1.5;
+    for (const fn of zoomListeners) {
+      fn();
+    }
+    expect(renderer.isMacroZoomMode()).toBe(true);
+    expect(markerEl.attributes["data-zoom-mode"]).toBe("macro");
+    expect(markerEl.className).toContain("orbis-user-location-marker--macro");
+
+    // Zoom back in to city/street (zoom 10) -> restores full dot + pill
+    currentZoom = 10;
+    for (const fn of zoomListeners) {
+      fn();
+    }
+    expect(renderer.isMacroZoomMode()).toBe(false);
+    expect(markerEl.attributes["data-zoom-mode"]).toBe("detail");
+    expect(markerEl.className).toBe("orbis-user-location-marker");
+
+    renderer.detach();
+    expect(zoomListeners.size).toBe(0);
+  });
 });

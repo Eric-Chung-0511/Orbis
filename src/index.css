@@ -137,7 +137,11 @@ body {
   box-shadow:
     0 2px 10px rgba(2, 6, 23, 0.7),
     0 0 14px rgba(10, 132, 255, 0.6);
-  transition: transform 150ms ease;
+  transition:
+    transform 150ms ease,
+    width 180ms ease,
+    height 180ms ease,
+    border-width 180ms ease;
 }
 
 .orbis-user-location-marker:active .orbis-user-location-dot {
@@ -164,6 +168,29 @@ body {
     0 4px 12px rgba(2, 6, 23, 0.65),
     0 0 10px rgba(10, 132, 255, 0.35);
   pointer-events: none;
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+/* Macro 3D globe zoom (< 5.5): keep a subtle minimal dot and hide the text pill */
+.orbis-user-location-marker--macro .orbis-user-location-pill {
+  opacity: 0;
+  transform: translateX(-50%) scale(0.85);
+}
+
+.orbis-user-location-marker--macro .orbis-user-location-dot {
+  width: 10px;
+  height: 10px;
+  border-width: 2px;
+  box-shadow:
+    0 1px 5px rgba(2, 6, 23, 0.6),
+    0 0 8px rgba(10, 132, 255, 0.45);
+}
+
+.orbis-user-location-marker--macro .orbis-user-location-pulse {
+  width: 14px;
+  height: 14px;
 }
 
 @media (prefers-reduced-motion: reduce) {

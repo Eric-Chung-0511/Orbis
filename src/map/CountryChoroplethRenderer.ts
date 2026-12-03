@@ -4,7 +4,7 @@ import type {
   PointLike,
   SourceSpecification,
 } from "maplibre-gl";
-import type { CountryCode } from "../domain/place-schema.ts";
+import type { Coordinates, CountryCode } from "../domain/place-schema.ts";
 import type { CountryChoroplethDatum } from "../domain/types.ts";
 import {
   DEFAULT_TRAVEL_COLOR_SCHEME,
@@ -70,8 +70,9 @@ export class CountryChoroplethRenderer {
   private themeType: WorkspaceThemeType = "travel";
   private colorScheme: WorkspaceColorScheme = DEFAULT_TRAVEL_COLOR_SCHEME;
   private countryData: Readonly<Record<string, CountryChoroplethDatum>> = {};
-  private countryClickHandler: ((countryCode: CountryCode) => void) | null =
-    null;
+  private countryClickHandler:
+    | ((countryCode: CountryCode, coordinates?: Coordinates) => void)
+    | null = null;
   private boundClickListener: ((event: MapLayerMouseEvent) => void) | null =
     null;
 
@@ -84,7 +85,7 @@ export class CountryChoroplethRenderer {
   }
 
   public bindCountryClickHandler(
-    handler: (countryCode: CountryCode) => void,
+    handler: (countryCode: CountryCode, coordinates?: Coordinates) => void,
   ): void {
     this.countryClickHandler = handler;
   }
@@ -195,7 +196,23 @@ export class CountryChoroplethRenderer {
         typeof rawIso === "string" &&
         /^[A-Z]{2}$/.test(rawIso.trim().toUpperCase())
       ) {
-        this.countryClickHandler(rawIso.trim().toUpperCase());
+        let clickCoords: Coordinates | undefined;
+        if (event.lngLat) {
+          const wrapped =
+            typeof event.lngLat.wrap === "function"
+              ? event.lngLat.wrap()
+              : event.lngLat;
+          if (
+            Number.isFinite(wrapped.lng) &&
+            Number.isFinite(wrapped.lat)
+          ) {
+            clickCoords = [
+              Number(wrapped.lng.toFixed(5)),
+              Number(wrapped.lat.toFixed(5)),
+            ];
+          }
+        }
+        this.countryClickHandler(rawIso.trim().toUpperCase(), clickCoords);
       }
     };
 

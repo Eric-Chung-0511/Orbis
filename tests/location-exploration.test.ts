@@ -407,7 +407,7 @@ describe("Location Exploration: Ephemeral Pin, Adaptive FlyTo, Tap-to-Inspect & 
     inspectSpy.mockClear();
     fakeBuilding.setZoom(3.5);
     fakeBuilding.emitClick(121.5313, 25.1119);
-    expect(countrySpy).toHaveBeenCalledWith("TW");
+    expect(countrySpy).toHaveBeenCalledWith("TW", [121.5313, 25.1119]);
     expect(inspectSpy).not.toHaveBeenCalled();
 
     // Pure rendered feature extraction ignores custom Orbis overlay layers

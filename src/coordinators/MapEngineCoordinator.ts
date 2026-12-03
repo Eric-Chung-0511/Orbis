@@ -78,7 +78,10 @@ import {
 export interface MapInteractionCallbacks {
   readonly onPlaceSelect: (placeId: string) => void;
   readonly onTrackSelect?: (track: SelectedTrackInfo) => void;
-  readonly onCountrySelect?: (countryCode: CountryCode) => void;
+  readonly onCountrySelect?: (
+    countryCode: CountryCode,
+    coordinates?: Coordinates,
+  ) => void;
   readonly onCoordinatePick: (coordinates: Coordinates) => void;
   readonly onSpatialToolClick?: (coordinates: Coordinates) => void;
   readonly onMapLocationInspect?: (event: MapLocationInspectEvent) => void;
@@ -821,6 +824,7 @@ export class MapEngineCoordinator {
       this.lastSmartResetOverviewAtMs = 0;
       const globeTarget = resolveGlobeResetCamera(overviewTarget.center[0]);
       this.cameraController.flyTo(globeTarget);
+      this.userLocationRenderer.updateZoomScale(globeTarget.zoom);
       return {
         stage: "globe",
         target: globeTarget,
@@ -838,6 +842,7 @@ export class MapEngineCoordinator {
         maxZoom: 14,
         durationMs: 1100,
       });
+      this.userLocationRenderer.updateZoomScale(overviewTarget.zoom);
       return {
         stage: "overview",
         target: overviewTarget,
@@ -846,6 +851,7 @@ export class MapEngineCoordinator {
     }
 
     this.cameraController.flyTo(overviewTarget);
+    this.userLocationRenderer.updateZoomScale(overviewTarget.zoom);
     return {
       stage: "overview",
       target: overviewTarget,

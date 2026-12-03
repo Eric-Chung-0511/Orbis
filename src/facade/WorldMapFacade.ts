@@ -3632,7 +3632,7 @@ export class WorldMapFacade {
           }
           this.selectTrack(track);
         },
-        onCountrySelect: (countryCode) => {
+        onCountrySelect: (countryCode, coordinates) => {
           this.closeMapContextMenu();
           if (
             this.isPickCoordinateMode ||
@@ -3640,9 +3640,7 @@ export class WorldMapFacade {
           ) {
             return;
           }
-          void this.fetchCountryIntel(countryCode, undefined, {
-            openDrawer: true,
-          });
+          this.handleGlobeCountryClick(countryCode, coordinates);
         },
         onCoordinatePick: (coordinates) => {
           this.closeMapContextMenu();
@@ -4100,6 +4098,47 @@ export class WorldMapFacade {
         openDrawer: true,
       });
     }
+    this.publish();
+  }
+
+  /**
+   * Handles clicking any of the 177 countries on the macro 3D globe / map
+   * (`zoom < 6.5`): records previous camera for 1-tap undo, smoothly flies to
+   * the country's hub camera (or clicked coordinates for non-hub countries)
+   * without mutating workspace place filters, and loads country live intel.
+   */
+  public handleGlobeCountryClick(
+    countryCode: CountryCode,
+    clickCoordinates?: Coordinates,
+  ): void {
+    const normalized = countryCode.trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(normalized)) {
+      return;
+    }
+
+    this.recordPreviousCameraBeforeJump();
+
+    if (this.countryHubRegistry.isHubCountry(normalized)) {
+      this.mapCoordinator.flyTo(
+        this.countryHubRegistry.getCameraTarget(normalized),
+      );
+    } else if (
+      clickCoordinates &&
+      Number.isFinite(clickCoordinates[0]) &&
+      Number.isFinite(clickCoordinates[1])
+    ) {
+      this.mapCoordinator.flyTo({
+        center: clickCoordinates,
+        zoom: 5.0,
+        pitch: 15,
+        bearing: 0,
+        durationMs: 1150,
+      });
+    }
+
+    void this.fetchCountryIntel(normalized, undefined, {
+      openDrawer: true,
+    });
     this.publish();
   }
 

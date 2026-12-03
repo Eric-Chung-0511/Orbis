@@ -170,6 +170,7 @@ export {
   MIN_ACCURACY_HALO_METERS,
   MAX_ACCURACY_HALO_METERS,
   DEFAULT_ACCURACY_HALO_METERS,
+  USER_LOCATION_MACRO_ZOOM_THRESHOLD,
   clampAccuracyRadiusMeters,
   buildAccuracyHaloPolygon,
   type UserLocationGeoJsonSourceLike,

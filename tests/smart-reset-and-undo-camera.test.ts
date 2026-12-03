@@ -472,4 +472,47 @@ describe("Smart View Reset (Two-Stage) & Undo Last Camera Jump", () => {
     );
     expect(mobileTopBarSrc).toContain('data-testid="mobile-feature-guide-button"');
   });
+
+  it("flies smoothly to any clicked country on the 3D globe (hub and non-hub), records undo camera, and preserves place filters", () => {
+    const harness = createFakeCameraHarness({
+      lng: 120.96,
+      lat: 23.75,
+      zoom: 1.5,
+      pitch: 0,
+      bearing: 0,
+    });
+    const mapCoordinator = new MapEngineCoordinator({
+      surface: harness.fakeSurface as never,
+    });
+    const hubRegistry = new CountryHubRegistry();
+
+    const facade = new WorldMapFacade({
+      mapCoordinator,
+      filterCoordinator: new FilterSearchCoordinator(),
+      countryHubRegistry: hubRegistry,
+      localeCoordinator: new LocaleCoordinator({ storage: null }),
+    });
+
+    // Clicking Germany (hub country) on the 3D globe flies to Germany's camera and records prior globe view
+    facade.handleGlobeCountryClick("DE", [10.4, 51.1]);
+    const deTarget = hubRegistry.getCameraTarget("DE");
+    expect(harness.getCamera().lng).toBeCloseTo(deTarget.center[0], 2);
+    expect(harness.getCamera().lat).toBeCloseTo(deTarget.center[1], 2);
+    expect(harness.getCamera().zoom).toBe(deTarget.zoom);
+    expect(facade.getSnapshot().previousCameraState).toMatchObject({
+      center: [120.96, 23.75],
+      zoom: 1.5,
+    });
+    // Does not lock or mutate the user's saved-place country filter
+    expect(facade.getSnapshot().filters.countryCode).toBe("ALL");
+
+    // Clicking a non-hub country (Brazil) flies smoothly to the clicked coordinates at zoom 5.0
+    facade.handleGlobeCountryClick("BR", [-47.9, -15.8]);
+    expect(harness.getCamera()).toMatchObject({
+      lng: -47.9,
+      lat: -15.8,
+      zoom: 5.0,
+    });
+    expect(facade.getSnapshot().filters.countryCode).toBe("ALL");
+  });
 });

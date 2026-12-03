@@ -12,6 +12,7 @@ export const USER_LOCATION_HALO_OUTLINE_LAYER_ID =
 export const MIN_ACCURACY_HALO_METERS = 15;
 export const MAX_ACCURACY_HALO_METERS = 300;
 export const DEFAULT_ACCURACY_HALO_METERS = 35;
+export const USER_LOCATION_MACRO_ZOOM_THRESHOLD = 5.5;
 
 const EARTH_RADIUS_METERS = 6_371_008.8;
 const DEG_TO_RAD = Math.PI / 180;
@@ -32,6 +33,9 @@ export interface UserLocationMapLike {
   getLayer(id: string): unknown;
   addLayer(layer: Record<string, unknown>, beforeId?: string): void;
   setLayoutProperty?(layerId: string, name: string, value: unknown): void;
+  getZoom?(): number;
+  on?(type: string, listener: () => void): void;
+  off?(type: string, listener: () => void): void;
 }
 
 export interface UserLocationSurfaceLike {
@@ -166,6 +170,8 @@ export class UserLocationLayerRenderer {
   private attachedMapRef: unknown = null;
   private clickHandler: ((coordinates: Coordinates) => void) | null = null;
   private boundDomClickListener: ((event: unknown) => void) | null = null;
+  private boundZoomListener: (() => void) | null = null;
+  private isMacroZoom = false;
 
   public constructor(
     surface: UserLocationSurfaceLike,
@@ -265,6 +271,32 @@ export class UserLocationLayerRenderer {
   public ensureOverlayIntegrity(): void {
     this.syncHaloLayers();
     this.syncDomMarker();
+    this.updateZoomScale();
+  }
+
+  /**
+   * Option A zoom-adaptive presentation: hides the "You / 我在這裡" pill and
+   * switches the blue dot into a subtle minimal indicator at macro 3D globe
+   * zoom (`< 5.5`), automatically restoring full prominence on zoom-in.
+   */
+  public updateZoomScale(explicitZoom?: number | null): void {
+    const map = this.surface.getMap();
+    const liveZoom =
+      typeof explicitZoom === "number" && Number.isFinite(explicitZoom)
+        ? explicitZoom
+        : typeof map?.getZoom === "function"
+          ? map.getZoom()
+          : null;
+    const nextMacro =
+      liveZoom !== null &&
+      Number.isFinite(liveZoom) &&
+      liveZoom < USER_LOCATION_MACRO_ZOOM_THRESHOLD;
+    this.isMacroZoom = nextMacro;
+    this.applyZoomModeToMarkerElement();
+  }
+
+  public isMacroZoomMode(): boolean {
+    return this.isMacroZoom;
   }
 
   public clear(): void {
@@ -375,6 +407,7 @@ export class UserLocationLayerRenderer {
 
     if (this.marker) {
       this.marker.setLngLat(this.activeLocation.coordinates);
+      this.updateZoomScale();
       return;
     }
 
@@ -389,6 +422,8 @@ export class UserLocationLayerRenderer {
       map,
     );
     this.attachedMapRef = map;
+    this.attachZoomListener(map);
+    this.updateZoomScale();
   }
 
   private buildMarkerElement(): UserLocationDomElementLike | null {
@@ -436,10 +471,43 @@ export class UserLocationLayerRenderer {
     this.markerRootEl = root;
     this.markerPillEl = pill;
     this.boundDomClickListener = onClick;
+    this.applyZoomModeToMarkerElement();
     return root;
   }
 
+  private applyZoomModeToMarkerElement(): void {
+    if (!this.markerRootEl) {
+      return;
+    }
+    this.markerRootEl.className = this.isMacroZoom
+      ? "orbis-user-location-marker orbis-user-location-marker--macro"
+      : "orbis-user-location-marker";
+    this.markerRootEl.setAttribute(
+      "data-zoom-mode",
+      this.isMacroZoom ? "macro" : "detail",
+    );
+  }
+
+  private attachZoomListener(map: UserLocationMapLike): void {
+    if (typeof map.on !== "function") {
+      return;
+    }
+    if (this.boundZoomListener && typeof map.off === "function") {
+      map.off("zoom", this.boundZoomListener);
+    }
+    this.boundZoomListener = () => {
+      this.updateZoomScale();
+    };
+    map.on("zoom", this.boundZoomListener);
+  }
+
   private removeDomMarker(): void {
+    const map = this.attachedMapRef as UserLocationMapLike | null;
+    if (map && typeof map.off === "function" && this.boundZoomListener) {
+      map.off("zoom", this.boundZoomListener);
+    }
+    this.boundZoomListener = null;
+
     if (this.markerRootEl && this.boundDomClickListener) {
       this.markerRootEl.removeEventListener("click", this.boundDomClickListener);
     }
