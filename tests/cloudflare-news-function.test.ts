@@ -6,6 +6,7 @@ import {
   isSameOriginNewsRequest,
   validateGoogleNewsRssTargetUrl,
 } from "../functions/api/news.ts";
+import { GoogleNewsRssClient } from "../src/services/news/GoogleNewsRssClient.ts";
 import cloudflareWorker from "../worker/index.ts";
 
 describe("Cloudflare Pages Function: /api/news SSRF & Anti-Abuse Guard", () => {
@@ -145,5 +146,37 @@ describe("Cloudflare Pages Function: /api/news SSRF & Anti-Abuse Guard", () => {
     );
     expect(blockedNewsResp.status).toBe(403);
     expect(assetsFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("enables live RSS fetching in PWA mode via /api/news while gracefully degrading if proxy is absent", async () => {
+    const sampleXml = `<?xml version="1.0"?><rss><channel><item><title>CTCI Corp</title></item></channel></rss>`;
+    const okClient = new GoogleNewsRssClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      fetchImpl: vi.fn(async () => new Response(sampleXml, { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(okClient.isLiveFeedAvailable()).toBe(true);
+    const xml = await okClient.fetchRssXml(
+      "https://news.google.com/rss/search?q=CTCI&hl=zh-TW&gl=TW&ceid=TW:zh-Hant",
+    );
+    expect(xml).toContain("CTCI Corp");
+
+    // Viewer mode stays gracefully disabled
+    const viewerClient = new GoogleNewsRssClient({
+      appMode: "viewer",
+      isTauriRuntime: false,
+    });
+    expect(viewerClient.isLiveFeedAvailable()).toBe(false);
+
+    // PWA hosted without /api/news (404 or SPA index.html) returns null gracefully
+    const missingProxyClient = new GoogleNewsRssClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      fetchImpl: vi.fn(async () => new Response("<!doctype html><html></html>", { status: 200 })) as unknown as typeof fetch,
+    });
+    const fallbackRes = await missingProxyClient.fetchRssXml(
+      "https://news.google.com/rss/search?q=CTCI&hl=zh-TW&gl=TW&ceid=TW:zh-Hant",
+    );
+    expect(fallbackRes).toBeNull();
   });
 });

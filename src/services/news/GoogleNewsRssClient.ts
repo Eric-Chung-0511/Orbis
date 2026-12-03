@@ -99,7 +99,7 @@ export class GoogleNewsRssClient {
   }
 
   public isLiveFeedAvailable(): boolean {
-    return this.appMode === "studio";
+    return this.appMode === "studio" || this.appMode === "pwa";
   }
 
   /**
@@ -273,7 +273,8 @@ export class GoogleNewsRssClient {
   /**
    * Fetches raw RSS XML using the environment-appropriate CORS-free channel,
    * supporting external AbortSignal cancellation for rapid location switching.
-   * Returns `null` in static `viewer`/`pwa` modes so deployments never trigger errors.
+   * Returns `null` in static `viewer` mode (or when a PWA host has no `/api/news`
+   * edge proxy) so deployments degrade gracefully without throwing.
    */
   public async fetchRssXml(
     rawUrl: string,
@@ -400,7 +401,7 @@ export class GoogleNewsRssClient {
   private async fetchViaWebProxy(
     url: string,
     externalSignal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<string | null> {
     if (
       !this.hasCustomFetch &&
       this.proxyEndpoint.startsWith("/") &&
@@ -431,12 +432,21 @@ export class GoogleNewsRssClient {
       });
 
       if (!response.ok) {
+        if (this.appMode === "pwa" && response.status === 404) {
+          return null;
+        }
         throw new Error(
           `News proxy returned HTTP ${response.status} while fetching RSS feed.`,
         );
       }
 
-      return await response.text();
+      const body = await response.text();
+      // Static hosts with SPA fallback return index.html instead of RSS XML when /api/news is absent
+      if (this.appMode === "pwa" && /^\s*<!doctype\s+html|^\s*<html/i.test(body)) {
+        return null;
+      }
+
+      return body;
     } catch (error) {
       if (externalSignal?.aborted) {
         throw error;
