@@ -3,6 +3,7 @@
   "name": "orbis",
   "main": "worker/index.ts",
   "compatibility_date": "2026-01-01",
+  "workers_dev": true,
   "assets": {
     "directory": "./dist-pwa",
     "binding": "ASSETS",

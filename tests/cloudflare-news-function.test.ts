@@ -124,6 +124,7 @@ describe("Cloudflare Pages Function: /api/news SSRF & Anti-Abuse Guard", () => {
     );
     expect(wranglerRaw).toContain('"directory": "./dist-pwa"');
     expect(wranglerRaw).toContain('"main": "worker/index.ts"');
+    expect(wranglerRaw).toContain('"workers_dev": true');
     expect(wranglerRaw).toContain('"run_worker_first": ["/api/news"]');
 
     const assetsFetch = vi.fn(
