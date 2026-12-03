@@ -61,6 +61,7 @@ export function CameraControlDock({
         facade.flyToCurrentUserLocation(
           position.coords.longitude,
           position.coords.latitude,
+          position.coords.accuracy,
         );
       },
       () => {

@@ -201,6 +201,7 @@ export type {
   TimelineSpeed,
   TimelineState,
   TranslationKey,
+  UserLocationState,
   ValidationIssue,
   ViewportBounds,
   WaybackListMode,

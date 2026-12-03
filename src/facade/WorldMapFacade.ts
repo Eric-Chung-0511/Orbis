@@ -112,6 +112,7 @@ import type {
   TravelEstimate,
   TripPlannerState,
   TripTravelMode,
+  UserLocationState,
   ValidationIssue,
   WaybackListMode,
   WebcamCategoryFilter,
@@ -195,6 +196,8 @@ export class WorldMapFacade {
   private inspectedLocation: InspectedLocationState | null = null;
   private inspectionSequence = 0;
   private userGpsLocation: Coordinates | null = null;
+  private userGpsAccuracyMeters: number | null = null;
+  private userLocation: UserLocationState | null = null;
   private lastRandomPickedPlaceId: string | null = null;
   private tracksVisible = true;
   private selectedTrack: SelectedTrackInfo | null = null;
@@ -532,10 +535,17 @@ export class WorldMapFacade {
   }
 
   /**
-   * Flies smoothly to user-requested on-demand GPS coordinates (never called
-   * automatically or in the background; coordinates remain strictly on-device).
+   * Flies smoothly to user-requested on-demand GPS coordinates, renders or
+   * updates the persistent high-contrast User Location blue dot + accuracy
+   * halo (`15m`–`300m`), and zooms in to at least street walking scale (`16`).
+   * Never called automatically or in the background; coordinates remain
+   * strictly on-device.
    */
-  public flyToCurrentUserLocation(lng: number, lat: number): void {
+  public flyToCurrentUserLocation(
+    lng: number,
+    lat: number,
+    accuracyMeters?: number | null,
+  ): void {
     if (
       !Number.isFinite(lng) ||
       !Number.isFinite(lat) ||
@@ -546,7 +556,35 @@ export class WorldMapFacade {
     ) {
       return;
     }
-    this.userGpsLocation = [lng, lat];
+
+    const coordinates: Coordinates = [lng, lat];
+    this.userGpsLocation = coordinates;
+
+    const syncedLocation = this.mapCoordinator.setUserLocation?.(
+      coordinates,
+      accuracyMeters,
+    );
+    const fallbackClamped =
+      typeof accuracyMeters === "number" &&
+      Number.isFinite(accuracyMeters) &&
+      accuracyMeters > 0
+        ? Math.round(Math.min(300, Math.max(15, accuracyMeters)))
+        : 35;
+    const resolvedLocation: UserLocationState = syncedLocation ?? {
+      coordinates,
+      accuracyMeters:
+        typeof accuracyMeters === "number" &&
+        Number.isFinite(accuracyMeters) &&
+        accuracyMeters > 0
+          ? Math.round(accuracyMeters)
+          : fallbackClamped,
+      clampedAccuracyMeters: fallbackClamped,
+      updatedAt: new Date().toISOString(),
+    };
+
+    this.userLocation = resolvedLocation;
+    this.userGpsAccuracyMeters = resolvedLocation.accuracyMeters;
+
     if (this.inspectedLocation) {
       this.inspectedLocation = {
         ...this.inspectedLocation,
@@ -556,13 +594,33 @@ export class WorldMapFacade {
         ),
       };
     }
+
+    const liveZoom = this.mapCoordinator.getCurrentZoom?.();
+    const baselineZoom =
+      typeof liveZoom === "number" && Number.isFinite(liveZoom)
+        ? liveZoom
+        : this.currentZoom;
+    const targetZoom = Math.max(16, baselineZoom);
+
     this.mapCoordinator.flyTo({
-      center: [lng, lat],
-      zoom: 15.5,
+      center: coordinates,
+      zoom: targetZoom,
       pitch: 35,
       durationMs: 1100,
     });
     this.publish();
+  }
+
+  /**
+   * Opens the standard reverse-geocoded location preview card at the user's
+   * active GPS marker so they can 1-tap "Explore Nearby" or "+ Add to Pocket List".
+   */
+  public inspectCurrentUserLocation(coordinates?: Coordinates): void {
+    const target = coordinates ?? this.userGpsLocation;
+    if (!target) {
+      return;
+    }
+    this.inspectMapLocation(target, []);
   }
 
   public async initialize(): Promise<void> {
@@ -3496,6 +3554,9 @@ export class WorldMapFacade {
         onMapLocationInspect: ({ coordinates, renderedFeatures }) => {
           this.inspectMapLocation(coordinates, renderedFeatures);
         },
+        onUserLocationSelect: (coordinates) => {
+          this.inspectCurrentUserLocation(coordinates);
+        },
         onNearbyPoiSelect: (poiId) => {
           this.closeMapContextMenu();
           if (
@@ -4723,6 +4784,8 @@ export class WorldMapFacade {
       tripPlanner: this.tripPlannerCoordinator.buildState(places),
       nearby: this.nearbyDiscoveryCoordinator.getState(),
       userGpsLocation: this.userGpsLocation,
+      userGpsAccuracyMeters: this.userGpsAccuracyMeters,
+      userLocation: this.userLocation,
       editorMode: this.editorMode,
       draftCoordinates: this.draftCoordinates,
       isPickCoordinateMode: this.isPickCoordinateMode,

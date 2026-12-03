@@ -162,3 +162,21 @@ export {
   WEBCAMS_SELECTED_RING_LAYER_ID,
   WEBCAMS_LABEL_LAYER_ID,
 } from "./WebcamLayerRenderer.ts";
+export {
+  UserLocationLayerRenderer,
+  USER_LOCATION_HALO_SOURCE_ID,
+  USER_LOCATION_HALO_FILL_LAYER_ID,
+  USER_LOCATION_HALO_OUTLINE_LAYER_ID,
+  MIN_ACCURACY_HALO_METERS,
+  MAX_ACCURACY_HALO_METERS,
+  DEFAULT_ACCURACY_HALO_METERS,
+  clampAccuracyRadiusMeters,
+  buildAccuracyHaloPolygon,
+  type UserLocationGeoJsonSourceLike,
+  type UserLocationMapLike,
+  type UserLocationSurfaceLike,
+  type UserLocationDomElementLike,
+  type UserLocationMarkerLike,
+  type UserLocationMarkerFactory,
+  type UserLocationLayerRendererOptions,
+} from "./UserLocationLayerRenderer.ts";

@@ -567,6 +567,8 @@ export type TranslationKey =
   | "gps.locating"
   | "gps.unavailableError"
   | "gps.permissionDeniedError"
+  | "gps.youAreHere"
+  | "gps.markerAria"
   | "quickAdd.buttonShort"
   | "quickAdd.modalTitle"
   | "quickAdd.tabGps"
@@ -1889,6 +1891,13 @@ export interface WebcamsOverlayRenderData {
 /**
  * Immutable UI snapshot broadcast by WorldMapFacade to React subscribers.
  */
+export interface UserLocationState {
+  readonly coordinates: Coordinates;
+  readonly accuracyMeters: number;
+  readonly clampedAccuracyMeters: number;
+  readonly updatedAt: string;
+}
+
 export interface WorldMapSnapshot {
   readonly appMode: AppMode;
   readonly isReadOnly: boolean;
@@ -1963,6 +1972,8 @@ export interface WorldMapSnapshot {
   readonly tripPlanner: TripPlannerState;
   readonly nearby: NearbyDiscoveryState;
   readonly userGpsLocation: Coordinates | null;
+  readonly userGpsAccuracyMeters: number | null;
+  readonly userLocation: UserLocationState | null;
   readonly editorMode: EditorMode;
   readonly draftCoordinates: Coordinates | null;
   readonly isPickCoordinateMode: boolean;

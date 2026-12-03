@@ -176,7 +176,11 @@ export function MobileQuickCheckInModal({
         setLng(nextLng);
         setLat(nextLat);
         setIsLocatingGps(false);
-        facade.flyToCurrentUserLocation(nextLng, nextLat);
+        facade.flyToCurrentUserLocation(
+          nextLng,
+          nextLat,
+          position.coords.accuracy,
+        );
       },
       () => {
         setIsLocatingGps(false);

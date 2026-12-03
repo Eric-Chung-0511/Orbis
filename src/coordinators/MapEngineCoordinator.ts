@@ -27,6 +27,7 @@ import type {
   SpatialOverlayFeatureCollection,
   StoryOverlayRenderData,
   TripOverlayRenderData,
+  UserLocationState,
   ViewportBounds,
   WebcamsOverlayRenderData,
 } from "../domain/types.ts";
@@ -52,6 +53,7 @@ import {
   SpatialOverlayRenderer,
   StoryPathAnimator,
   TripRouteLayerRenderer,
+  UserLocationLayerRenderer,
   WaybackLayerTool,
   WebcamLayerRenderer,
   type CameraOrientationSnapshot,
@@ -71,6 +73,7 @@ export interface MapInteractionCallbacks {
   readonly onCoordinatePick: (coordinates: Coordinates) => void;
   readonly onSpatialToolClick?: (coordinates: Coordinates) => void;
   readonly onMapLocationInspect?: (event: MapLocationInspectEvent) => void;
+  readonly onUserLocationSelect?: (coordinates: Coordinates) => void;
   readonly onNearbyPoiSelect?: (poiId: string) => void;
   readonly onOsintFeatureSelect?: (feature: OsintSelectedFeature) => void;
   readonly onWebcamSelect?: (webcamId: string) => void;
@@ -107,6 +110,7 @@ export interface MapEngineCoordinatorDeps {
   readonly webcamLayerRenderer?: WebcamLayerRenderer;
   readonly inspectionPinRenderer?: InspectionPinRenderer;
   readonly nearbyRadarRenderer?: NearbyRadarLayerRenderer;
+  readonly userLocationRenderer?: UserLocationLayerRenderer;
   readonly initialLocale?: LocaleCode;
 }
 
@@ -135,6 +139,7 @@ export class MapEngineCoordinator {
   private readonly webcamLayerRenderer: WebcamLayerRenderer;
   private readonly inspectionPinRenderer: InspectionPinRenderer;
   private readonly nearbyRadarRenderer: NearbyRadarLayerRenderer;
+  private readonly userLocationRenderer: UserLocationLayerRenderer;
   private pendingCollection: PlacesFeatureCollection = {
     type: "FeatureCollection",
     features: [],
@@ -183,6 +188,11 @@ export class MapEngineCoordinator {
       deps.inspectionPinRenderer ?? new InspectionPinRenderer(this.surface);
     this.nearbyRadarRenderer =
       deps.nearbyRadarRenderer ?? new NearbyRadarLayerRenderer(this.surface);
+    this.userLocationRenderer =
+      deps.userLocationRenderer ??
+      new UserLocationLayerRenderer(this.surface as never, {
+        initialLocale: deps.initialLocale ?? "zh-TW",
+      });
   }
 
   public mount(
@@ -212,6 +222,9 @@ export class MapEngineCoordinator {
       this.cameraController.bindMapLocationInspectHandler(
         callbacks.onMapLocationInspect,
       );
+    }
+    if (callbacks.onUserLocationSelect) {
+      this.userLocationRenderer.bindClickHandler(callbacks.onUserLocationSelect);
     }
     if (callbacks.onNearbyPoiSelect) {
       this.nearbyRadarRenderer.bindPoiClickHandler(callbacks.onNearbyPoiSelect);
@@ -262,6 +275,7 @@ export class MapEngineCoordinator {
           this.tripRouteRenderer.initializeLayers();
           this.nearbyRadarRenderer.initializeLayers();
           this.inspectionPinRenderer.initializeLayers();
+          this.userLocationRenderer.initializeLayers();
           this.deckRenderer.attachToMap();
           this.deckRenderer.updatePrimaryPlaces(this.pendingCollection.features);
           this.applyVisualMode();
@@ -291,6 +305,7 @@ export class MapEngineCoordinator {
     this.tripRouteRenderer.detach();
     this.nearbyRadarRenderer.detach();
     this.inspectionPinRenderer.detach();
+    this.userLocationRenderer.detach();
     this.webcamLayerRenderer.detach();
     this.osintLayerRenderer.detach();
     this.spatialOverlayRenderer.detach();
@@ -341,6 +356,22 @@ export class MapEngineCoordinator {
 
   public setBasemapMode(mode: BasemapMode): void {
     this.satelliteBasemapTool.setMode(mode);
+    this.userLocationRenderer.ensureOverlayIntegrity();
+  }
+
+  public setUserLocation(
+    coordinates: Coordinates,
+    accuracyMeters?: number | null,
+  ): UserLocationState | null {
+    return this.userLocationRenderer.setUserLocation(coordinates, accuracyMeters);
+  }
+
+  public clearUserLocation(): void {
+    this.userLocationRenderer.clear();
+  }
+
+  public getUserLocation(): UserLocationState | null {
+    return this.userLocationRenderer.getUserLocation();
   }
 
   public syncWaybackOverlay(params: WaybackOverlaySyncParams): void {
@@ -660,6 +691,7 @@ export class MapEngineCoordinator {
     this.languageLocalizer.setLocale(locale);
     this.languageLocalizer.applyToMap(locale);
     this.nativePoiTool.setLocale(locale);
+    this.userLocationRenderer.setLocale(locale);
   }
 
   public getLocale(): LocaleCode {
