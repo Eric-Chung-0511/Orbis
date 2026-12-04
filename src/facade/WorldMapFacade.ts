@@ -42,6 +42,8 @@ import {
 } from "../domain/ReadOnlyModeError.ts";
 import type {
   AnalyticsSummary,
+  BackupImportMode,
+  BackupMergePreview,
   BasemapMode,
   CleanMapPngOptions,
   CountryCatalogEntry,
@@ -467,11 +469,19 @@ export class WorldMapFacade {
     return this.placeWorkspace.exportFullBackupJson();
   }
 
+  public async previewFullBackupImport(
+    rawJsonText: string,
+  ): Promise<BackupMergePreview> {
+    this.assertStudioMode("previewFullBackupImport");
+    return this.placeWorkspace.previewFullBackupImport(rawJsonText);
+  }
+
   public async importFullBackupJson(
     rawJsonText: string,
+    options: { readonly mode?: BackupImportMode } = {},
   ): Promise<ImportFullBackupResult> {
     this.assertStudioMode("importFullBackupJson");
-    return this.placeWorkspace.importFullBackupJson(rawJsonText);
+    return this.placeWorkspace.importFullBackupJson(rawJsonText, options);
   }
 
   // ---- User GPS Location ----

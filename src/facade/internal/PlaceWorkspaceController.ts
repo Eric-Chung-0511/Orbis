@@ -7,6 +7,8 @@ import type {
   VisitLogEntry,
 } from "../../domain/place-schema.ts";
 import type {
+  BackupImportMode,
+  BackupMergePreview,
   CleanMapPngOptions,
   ExportSnapshotResult,
   FullWorkspaceBackupBundle,
@@ -207,8 +209,22 @@ export class PlaceWorkspaceController {
     );
   }
 
+  public async previewFullBackupImport(
+    rawJsonText: string,
+  ): Promise<BackupMergePreview> {
+    this.ctx.assertStudioMode("previewFullBackupImport");
+    const manifest =
+      this.ctx.coordinators.workspaceManager.getManifest() ??
+      (await this.ctx.coordinators.workspaceManager.loadManifest());
+    return this.ctx.coordinators.snapshotExportCoordinator.previewFullBackupImport(
+      manifest,
+      rawJsonText,
+    );
+  }
+
   public async importFullBackupJson(
     rawJsonText: string,
+    options: { readonly mode?: BackupImportMode } = {},
   ): Promise<ImportFullBackupResult> {
     this.ctx.assertStudioMode("importFullBackupJson");
     const { coordinators, state } = this.ctx;
@@ -217,12 +233,23 @@ export class PlaceWorkspaceController {
     this.ctx.publish();
 
     try {
+      const currentManifest = coordinators.workspaceManager.getManifest();
       const result =
         await coordinators.snapshotExportCoordinator.importFullBackupJson(
           rawJsonText,
+          {
+            mode: options.mode ?? "merge",
+            currentManifest,
+          },
         );
       const manifest = await coordinators.workspaceManager.loadManifest();
-      const targetId = manifest.defaultWorkspaceId;
+      const previousActiveId =
+        coordinators.workspaceManager.getActiveWorkspaceId();
+      const targetId = manifest.workspaces.some(
+        (ws) => ws.id === previousActiveId,
+      )
+        ? previousActiveId
+        : manifest.defaultWorkspaceId;
       coordinators.workspaceManager.setActiveWorkspaceId(targetId);
       const activeWs = coordinators.workspaceManager.getActiveWorkspace();
 

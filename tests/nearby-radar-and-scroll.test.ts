@@ -965,7 +965,7 @@ describe("Nearby Discovery Radar (Overpass API) & Mobile Bottom Sheet Scroll Fix
     const fallbackSnap = facade.getSnapshot().nearby;
     expect(fallbackSnap.errorMessage).toBeNull();
     expect(fallbackSnap.resultSource).toBe("map_vector_fallback");
-    expect(fallbackSnap.fallbackNotice).toContain("暫時忙碌");
+    expect(fallbackSnap.fallbackNotice).toContain("已先載入畫面內店家");
     expect(fallbackSnap.results).toHaveLength(2);
     expect(fallbackSnap.results[0]!.title).toBe("士林手作烏龍麵");
     expect(fallbackSnap.results[0]!.isNearest).toBe(true);

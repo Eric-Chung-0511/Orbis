@@ -56,6 +56,12 @@ export {
 } from "./PlaceMemoryMatcher.ts";
 
 export {
+  BackupMergeEngine,
+  mergeBackupBundles,
+  type BackupMergeResult,
+} from "./BackupMergeEngine.ts";
+
+export {
   computeTravelEstimate,
   computeTravelEstimateFromRoadKm,
   getMinutesForTravelMode,
@@ -252,6 +258,9 @@ export type {
   TranslationKey,
   ProjectionMode,
   StorageAdapterName,
+  BackupImportMode,
+  BackupMergeSummary,
+  BackupMergePreview,
   FullWorkspaceBackupBundle,
   ImportFullBackupResult,
   SnapshotExportOptions,

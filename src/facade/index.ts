@@ -99,6 +99,9 @@ export type {
 
 export type {
   AnalyticsSummary,
+  BackupImportMode,
+  BackupMergePreview,
+  BackupMergeSummary,
   BasemapMode,
   CameraTarget,
   CleanMapPngOptions,

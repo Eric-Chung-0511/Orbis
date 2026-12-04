@@ -1,4 +1,5 @@
 import {
+  BackupMergeEngine,
   CameraBookmarkSchema,
   EMPTY_TRACK_COLLECTION,
   GeoJsonValidator,
@@ -8,9 +9,14 @@ import {
   WorldClockItemSchema,
   WorkspaceTrackCollectionSchema,
   type AppMode,
+  type BackupImportMode,
+  type BackupMergePreview,
+  type BackupMergeSummary,
+  type CreatePlaceInput,
   type ExportSnapshotResult,
   type FullWorkspaceBackupBundle,
   type ImportFullBackupResult,
+  type PlaceFeature,
   type PlacesFeatureCollection,
   type ReadOnlySnapshotBundle,
   type SnapshotExportOptions,
@@ -23,16 +29,57 @@ import {
   type IStorageAdapter,
 } from "../services/storage/index.ts";
 
+function toCreatePlaceInput(feature: PlaceFeature): CreatePlaceInput {
+  const p = feature.properties;
+  return {
+    title: p.title,
+    countryCode: p.countryCode,
+    city: p.city,
+    ...(p.stateOrRegion !== undefined ? { stateOrRegion: p.stateOrRegion } : {}),
+    status: p.status,
+    category: p.category,
+    coordinates: feature.geometry.coordinates,
+    tags: p.tags,
+    companions: p.companions ?? [],
+    visitLogs: p.visitLogs ?? [],
+    ...(p.rating !== undefined ? { rating: p.rating } : {}),
+    ...(p.visitedDate !== undefined ? { visitedDate: p.visitedDate } : {}),
+    ...(p.tripDay !== undefined ? { tripDay: p.tripDay } : {}),
+    ...(p.tripOrder !== undefined ? { tripOrder: p.tripOrder } : {}),
+    markdownNote: p.markdownNote,
+    images: p.images,
+    attributes: p.attributes,
+    metrics: p.metrics,
+  };
+}
+
+function countBundlePlaces(bundle: FullWorkspaceBackupBundle): number {
+  let total = 0;
+  for (const ws of bundle.manifest.workspaces) {
+    total += bundle.placesByWorkspace[ws.id]?.features.length ?? 0;
+  }
+  return total;
+}
+
+function countBundleTracks(bundle: FullWorkspaceBackupBundle): number {
+  let total = 0;
+  for (const ws of bundle.manifest.workspaces) {
+    total += bundle.tracksByWorkspace[ws.id]?.features.length ?? 0;
+  }
+  return total;
+}
+
 /**
  * Layer 2 Coordinator:
  * Orchestrates selective read-only snapshot building, privacy sanitization,
- * local directory export, and desktop full-database backups via ReadOnlySnapshotBuilder
- * and IStorageAdapter.
+ * local directory export, and cross-device Smart Merge / full-database backups
+ * via ReadOnlySnapshotBuilder, BackupMergeEngine, and IStorageAdapter.
  */
 export class SnapshotExportCoordinator {
   private readonly storageAdapter: IStorageAdapter;
   private readonly snapshotBuilder: ReadOnlySnapshotBuilder;
   private readonly validator: GeoJsonValidator;
+  private readonly backupMergeEngine: BackupMergeEngine;
   private readonly appMode: AppMode;
 
   public constructor(
@@ -40,12 +87,14 @@ export class SnapshotExportCoordinator {
     snapshotBuilder: ReadOnlySnapshotBuilder = new ReadOnlySnapshotBuilder(),
     appMode: AppMode = StorageAdapterFactory.resolveAppMode(),
     validator: GeoJsonValidator = new GeoJsonValidator(),
+    backupMergeEngine: BackupMergeEngine = new BackupMergeEngine(),
   ) {
     this.appMode = appMode;
     this.storageAdapter =
       storageAdapter ?? StorageAdapterFactory.createAdapter({ appMode });
     this.snapshotBuilder = snapshotBuilder;
     this.validator = validator;
+    this.backupMergeEngine = backupMergeEngine;
   }
 
   public getDefaultSelectedWorkspaceIds(
@@ -231,17 +280,12 @@ export class SnapshotExportCoordinator {
   }
 
   /**
-   * Validates and restores a full `orbis-backup-v1` JSON archive into the
-   * active storage adapter (IndexedDB in PWA mode, or workspace-by-workspace
-   * sync in Studio mode). Blocked in read-only `viewer` mode.
+   * Parses and strictly validates an incoming `orbis-backup-v1` JSON string
+   * without writing anything to storage.
    */
-  public async importFullBackupJson(
+  public parseAndValidateBackupJson(
     rawJsonText: string,
-  ): Promise<ImportFullBackupResult> {
-    if (this.appMode === "viewer" || this.storageAdapter.isReadOnly) {
-      throw new ReadOnlyModeError("importFullBackupJson");
-    }
-
+  ): FullWorkspaceBackupBundle {
     let parsed: unknown;
     try {
       parsed = JSON.parse(rawJsonText);
@@ -272,24 +316,18 @@ export class SnapshotExportCoordinator {
 
     const placesByWorkspace: Record<string, PlacesFeatureCollection> = {};
     const tracksByWorkspace: Record<string, WorkspaceTrackCollection> = {};
-    let totalPlaces = 0;
-    let totalTracks = 0;
 
     for (const ws of manifest.workspaces) {
-      const placesCollection = rawPlacesMap[ws.id]
+      placesByWorkspace[ws.id] = rawPlacesMap[ws.id]
         ? this.validator.validateCollection(rawPlacesMap[ws.id])
         : this.validator.validateCollection({
             type: "FeatureCollection",
             features: [],
           });
-      placesByWorkspace[ws.id] = placesCollection;
-      totalPlaces += placesCollection.features.length;
 
-      const trackCollection = rawTracksMap[ws.id]
+      tracksByWorkspace[ws.id] = rawTracksMap[ws.id]
         ? WorkspaceTrackCollectionSchema.parse(rawTracksMap[ws.id])
         : EMPTY_TRACK_COLLECTION;
-      tracksByWorkspace[ws.id] = trackCollection;
-      totalTracks += trackCollection.features.length;
     }
 
     const bookmarks = Array.isArray(raw["bookmarks"])
@@ -302,7 +340,7 @@ export class SnapshotExportCoordinator {
       ? raw["webcams"].map((cam) => LiveWebcamItemSchema.parse(cam))
       : [];
 
-    const validatedBundle: FullWorkspaceBackupBundle = {
+    return {
       format: "orbis-backup-v1",
       exportedAt:
         typeof raw["exportedAt"] === "string"
@@ -315,85 +353,356 @@ export class SnapshotExportCoordinator {
       worldClocks,
       webcams,
     };
+  }
+
+  /**
+   * Computes a read-only Smart Merge preview diff between the active local
+   * storage and an incoming `orbis-backup-v1` JSON file. Zero storage writes.
+   */
+  public async previewFullBackupImport(
+    currentManifest: WorkspaceManifest | null,
+    rawJsonText: string,
+  ): Promise<BackupMergePreview> {
+    if (this.appMode === "viewer" || this.storageAdapter.isReadOnly) {
+      throw new ReadOnlyModeError("previewFullBackupImport");
+    }
+
+    const incomingBundle = this.parseAndValidateBackupJson(rawJsonText);
+    const resolvedManifest =
+      currentManifest ?? (await this.storageAdapter.loadWorkspaceManifest());
+    const localBundle = await this.buildFullBackupBundle(resolvedManifest);
+    const { mergedBundle, summary } = this.backupMergeEngine.mergeBackupBundles(
+      localBundle,
+      incomingBundle,
+    );
+
+    return {
+      incomingExportedAt: incomingBundle.exportedAt,
+      incomingWorkspaceCount: incomingBundle.manifest.workspaces.length,
+      incomingPlaceCount: countBundlePlaces(incomingBundle),
+      incomingTrackCount: countBundleTracks(incomingBundle),
+      incomingBookmarkCount: incomingBundle.bookmarks.length,
+      incomingClockCount: incomingBundle.worldClocks.length,
+      incomingWebcamCount: incomingBundle.webcams.length,
+      localWorkspaceCount: localBundle.manifest.workspaces.length,
+      localPlaceCount: countBundlePlaces(localBundle),
+      mergeSummary: summary,
+      resultingWorkspaceCount: mergedBundle.manifest.workspaces.length,
+      resultingPlaceCount: countBundlePlaces(mergedBundle),
+    };
+  }
+
+  /**
+   * Validates and imports a full `orbis-backup-v1` JSON archive into the active
+   * storage adapter (`pwa` IndexedDB or `studio` HTTP / Tauri).
+   * Defaults to non-destructive Smart Merge (`mode: "merge"`), and supports
+   * explicit full overwrite (`mode: "replace"`). Blocked in `viewer` mode.
+   */
+  public async importFullBackupJson(
+    rawJsonText: string,
+    options: {
+      readonly mode?: BackupImportMode;
+      readonly currentManifest?: WorkspaceManifest | null;
+    } = {},
+  ): Promise<ImportFullBackupResult> {
+    if (this.appMode === "viewer" || this.storageAdapter.isReadOnly) {
+      throw new ReadOnlyModeError("importFullBackupJson");
+    }
+
+    const mode: BackupImportMode = options.mode ?? "merge";
+    const incomingBundle = this.parseAndValidateBackupJson(rawJsonText);
+
+    let targetBundle: FullWorkspaceBackupBundle = incomingBundle;
+    let mergeSummary: BackupMergeSummary | undefined;
+
+    if (mode === "merge") {
+      const resolvedManifest =
+        options.currentManifest ??
+        (await this.storageAdapter.loadWorkspaceManifest());
+      const localBundle = await this.buildFullBackupBundle(resolvedManifest);
+      const merged = this.backupMergeEngine.mergeBackupBundles(
+        localBundle,
+        incomingBundle,
+      );
+      targetBundle = merged.mergedBundle;
+      mergeSummary = merged.summary;
+    }
 
     if (typeof this.storageAdapter.restoreFullBackup === "function") {
-      await this.storageAdapter.restoreFullBackup(validatedBundle);
+      await this.storageAdapter.restoreFullBackup(targetBundle);
     } else {
-      // Cross-device sync path for Studio HTTP / Tauri adapters
-      const existingManifest =
-        await this.storageAdapter.loadWorkspaceManifest();
-      const existingIds = new Set(
-        existingManifest.workspaces.map((ws) => ws.id),
-      );
+      await this.syncBundleToStudioAdapter(targetBundle, mode);
+    }
 
-      for (const ws of manifest.workspaces) {
-        if (!existingIds.has(ws.id)) {
-          await this.storageAdapter.createWorkspace({
-            id: ws.id,
-            name: ws.name,
-            description: ws.description,
-            themeType: ws.themeType,
-            defaultVisualMode: ws.defaultVisualMode,
-            colorScheme: ws.colorScheme,
-            metricFields: ws.metricFields,
-            dimensionFields: ws.dimensionFields,
-            isShareable: ws.isShareable,
-          });
-        }
-        const features = placesByWorkspace[ws.id]?.features ?? [];
-        const placeInputs = features.map((f) => ({
-          title: f.properties.title,
-          countryCode: f.properties.countryCode,
-          city: f.properties.city,
-          ...(f.properties.stateOrRegion !== undefined
-            ? { stateOrRegion: f.properties.stateOrRegion }
-            : {}),
-          status: f.properties.status,
-          category: f.properties.category,
-          coordinates: f.geometry.coordinates,
-          tags: f.properties.tags,
-          companions: f.properties.companions ?? [],
-          visitLogs: f.properties.visitLogs ?? [],
-          ...(f.properties.rating !== undefined
-            ? { rating: f.properties.rating }
-            : {}),
-          ...(f.properties.visitedDate !== undefined
-            ? { visitedDate: f.properties.visitedDate }
-            : {}),
-          ...(f.properties.tripDay !== undefined
-            ? { tripDay: f.properties.tripDay }
-            : {}),
-          ...(f.properties.tripOrder !== undefined
-            ? { tripOrder: f.properties.tripOrder }
-            : {}),
-          markdownNote: f.properties.markdownNote,
-          images: f.properties.images,
-          attributes: f.properties.attributes,
-          metrics: f.properties.metrics,
-        }));
+    return {
+      workspaceCount: targetBundle.manifest.workspaces.length,
+      placeCount: countBundlePlaces(targetBundle),
+      trackCount: countBundleTracks(targetBundle),
+      bookmarkCount: targetBundle.bookmarks.length,
+      clockCount: targetBundle.worldClocks.length,
+      webcamCount: targetBundle.webcams.length,
+      mode,
+      ...(mergeSummary ? { summary: mergeSummary } : {}),
+    };
+  }
+
+  private async syncBundleToStudioAdapter(
+    targetBundle: FullWorkspaceBackupBundle,
+    mode: BackupImportMode,
+  ): Promise<void> {
+    const existingManifest = await this.storageAdapter.loadWorkspaceManifest();
+    const existingById = new Map(
+      existingManifest.workspaces.map((ws) => [ws.id, ws]),
+    );
+    const targetIds = new Set(targetBundle.manifest.workspaces.map((ws) => ws.id));
+
+    for (const ws of targetBundle.manifest.workspaces) {
+      const existingWs = existingById.get(ws.id);
+      if (!existingWs) {
+        await this.storageAdapter.createWorkspace({
+          id: ws.id,
+          name: ws.name,
+          description: ws.description,
+          themeType: ws.themeType,
+          defaultVisualMode: ws.defaultVisualMode,
+          colorScheme: ws.colorScheme,
+          metricFields: ws.metricFields,
+          dimensionFields: ws.dimensionFields,
+          isShareable: ws.isShareable,
+        });
+      } else if (
+        (existingWs.name["zh-TW"] !== ws.name["zh-TW"] ||
+          existingWs.name.en !== ws.name.en) &&
+        typeof this.storageAdapter.renameWorkspace === "function"
+      ) {
+        await this.storageAdapter.renameWorkspace(ws.id, ws.name);
+      }
+
+      const targetFeatures = targetBundle.placesByWorkspace[ws.id]?.features ?? [];
+      if (mode === "replace" || !existingWs) {
+        const placeInputs = targetFeatures.map((feature) =>
+          toCreatePlaceInput(feature),
+        );
         await this.storageAdapter.importPlaces(ws.id, placeInputs, "replace");
+      } else {
+        const currentCollection = await this.storageAdapter.loadWorkspacePlaces(
+          ws.id,
+        );
+        const currentById = new Map(
+          currentCollection.features.map((feature) => [feature.id, feature]),
+        );
+        for (const feature of targetFeatures) {
+          const existingFeature = currentById.get(feature.id);
+          if (!existingFeature) {
+            await this.storageAdapter.createPlace(
+              toCreatePlaceInput(feature),
+              ws.id,
+            );
+          } else if (
+            JSON.stringify(existingFeature) !== JSON.stringify(feature)
+          ) {
+            await this.storageAdapter.updatePlace(
+              feature.id,
+              toCreatePlaceInput(feature),
+              ws.id,
+            );
+          }
+        }
+      }
 
-        const tracks = tracksByWorkspace[ws.id]?.features ?? [];
-        if (
-          tracks.length > 0 &&
-          typeof this.storageAdapter.importWorkspaceTracks === "function"
-        ) {
-          await this.storageAdapter.importWorkspaceTracks(
-            ws.id,
-            tracks,
-            "replace",
-          );
+      const tracks = targetBundle.tracksByWorkspace[ws.id]?.features ?? [];
+      if (
+        tracks.length > 0 &&
+        typeof this.storageAdapter.importWorkspaceTracks === "function"
+      ) {
+        await this.storageAdapter.importWorkspaceTracks(ws.id, tracks, "replace");
+      } else if (
+        mode === "replace" &&
+        tracks.length === 0 &&
+        typeof this.storageAdapter.clearWorkspaceTracks === "function"
+      ) {
+        await this.storageAdapter.clearWorkspaceTracks(ws.id);
+      }
+    }
+
+    if (mode === "replace") {
+      for (const existingWs of existingManifest.workspaces) {
+        if (!targetIds.has(existingWs.id)) {
+          await this.storageAdapter
+            .deleteWorkspace(existingWs.id)
+            .catch(() => undefined);
         }
       }
     }
 
-    return {
-      workspaceCount: manifest.workspaces.length,
-      placeCount: totalPlaces,
-      trackCount: totalTracks,
-      bookmarkCount: bookmarks.length,
-      clockCount: worldClocks.length,
-    };
+    // Sync bookmarks
+    if (
+      typeof this.storageAdapter.loadBookmarks === "function" &&
+      typeof this.storageAdapter.createBookmark === "function"
+    ) {
+      const existingBookmarks = await this.storageAdapter
+        .loadBookmarks()
+        .catch(() => []);
+      const existingBookmarkIds = new Set(existingBookmarks.map((b) => b.id));
+      const targetBookmarkIds = new Set(
+        targetBundle.bookmarks.map((b) => b.id),
+      );
+
+      for (const bm of targetBundle.bookmarks) {
+        if (!existingBookmarkIds.has(bm.id)) {
+          await this.storageAdapter
+            .createBookmark({
+              name: bm.name,
+              lng: bm.lng,
+              lat: bm.lat,
+              zoom: bm.zoom,
+              pitch: bm.pitch,
+              bearing: bm.bearing,
+              projection: bm.projection,
+              activeLens: bm.activeLens,
+              workspaceId: bm.workspaceId,
+            })
+            .catch(() => undefined);
+        } else {
+          const prev = existingBookmarks.find((item) => item.id === bm.id);
+          if (
+            prev &&
+            prev.name !== bm.name &&
+            typeof this.storageAdapter.renameBookmark === "function"
+          ) {
+            await this.storageAdapter
+              .renameBookmark(bm.id, bm.name)
+              .catch(() => undefined);
+          }
+        }
+      }
+
+      if (
+        mode === "replace" &&
+        typeof this.storageAdapter.deleteBookmark === "function"
+      ) {
+        for (const existing of existingBookmarks) {
+          if (!targetBookmarkIds.has(existing.id)) {
+            await this.storageAdapter
+              .deleteBookmark(existing.id)
+              .catch(() => undefined);
+          }
+        }
+      }
+    }
+
+    // Sync world clocks
+    if (
+      typeof this.storageAdapter.loadWorldClocks === "function" &&
+      typeof this.storageAdapter.createWorldClock === "function"
+    ) {
+      const existingClocks = await this.storageAdapter
+        .loadWorldClocks()
+        .catch(() => []);
+      const existingClockKeys = new Set(
+        existingClocks.map((c) => `${c.id}|${c.timeZone}`),
+      );
+      const existingClockIds = new Set(existingClocks.map((c) => c.id));
+      const targetClockIds = new Set(targetBundle.worldClocks.map((c) => c.id));
+
+      for (const clock of targetBundle.worldClocks) {
+        if (
+          !existingClockIds.has(clock.id) &&
+          !existingClockKeys.has(`${clock.id}|${clock.timeZone}`)
+        ) {
+          await this.storageAdapter
+            .createWorldClock({
+              id: clock.id,
+              label: clock.label,
+              timeZone: clock.timeZone,
+              lng: clock.lng,
+              lat: clock.lat,
+            })
+            .catch(() => undefined);
+        }
+      }
+
+      if (
+        mode === "replace" &&
+        typeof this.storageAdapter.deleteWorldClock === "function"
+      ) {
+        for (const existing of existingClocks) {
+          if (!targetClockIds.has(existing.id)) {
+            await this.storageAdapter
+              .deleteWorldClock(existing.id)
+              .catch(() => undefined);
+          }
+        }
+      }
+    }
+
+    // Sync webcams
+    if (
+      typeof this.storageAdapter.loadWebcams === "function" &&
+      typeof this.storageAdapter.createWebcam === "function"
+    ) {
+      const existingWebcams = await this.storageAdapter
+        .loadWebcams()
+        .catch(() => []);
+      const existingWebcamById = new Map(
+        existingWebcams.map((cam) => [cam.id, cam]),
+      );
+      const targetWebcamIds = new Set(targetBundle.webcams.map((c) => c.id));
+
+      for (const cam of targetBundle.webcams) {
+        const prev = existingWebcamById.get(cam.id);
+        if (!prev) {
+          await this.storageAdapter
+            .createWebcam({
+              id: cam.id,
+              name: cam.name,
+              city: cam.city,
+              countryCode: cam.countryCode,
+              lng: cam.lng,
+              lat: cam.lat,
+              category: cam.category,
+              feedType: cam.feedType,
+              streamUrl: cam.streamUrl,
+              sourcePageUrl: cam.sourcePageUrl,
+              operatorAttribution: cam.operatorAttribution,
+              ...(cam.timeZone ? { timeZone: cam.timeZone } : {}),
+            })
+            .catch(() => undefined);
+        } else if (
+          JSON.stringify(prev) !== JSON.stringify(cam) &&
+          typeof this.storageAdapter.updateWebcam === "function"
+        ) {
+          await this.storageAdapter
+            .updateWebcam(cam.id, {
+              name: cam.name,
+              city: cam.city,
+              countryCode: cam.countryCode,
+              lng: cam.lng,
+              lat: cam.lat,
+              category: cam.category,
+              feedType: cam.feedType,
+              streamUrl: cam.streamUrl,
+              sourcePageUrl: cam.sourcePageUrl,
+              operatorAttribution: cam.operatorAttribution,
+              ...(cam.timeZone ? { timeZone: cam.timeZone } : {}),
+            })
+            .catch(() => undefined);
+        }
+      }
+
+      if (
+        mode === "replace" &&
+        typeof this.storageAdapter.deleteWebcam === "function"
+      ) {
+        for (const existing of existingWebcams) {
+          if (!targetWebcamIds.has(existing.id)) {
+            await this.storageAdapter
+              .deleteWebcam(existing.id)
+              .catch(() => undefined);
+          }
+        }
+      }
+    }
   }
 
   public async savePngSnapshot(

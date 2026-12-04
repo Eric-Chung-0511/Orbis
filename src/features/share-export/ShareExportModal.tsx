@@ -12,11 +12,16 @@ import {
   X,
 } from "lucide-react";
 import { UI_Z_INDEX } from "../../components/ui-layout.ts";
-import type { ReadOnlySnapshotBundle } from "../../facade/index.ts";
+import type {
+  BackupImportMode,
+  BackupMergePreview,
+  ReadOnlySnapshotBundle,
+} from "../../facade/index.ts";
 import {
   useWorldMapFacade,
   useWorldMapSnapshot,
 } from "../facade-context.tsx";
+import { BackupImportConfirmModal } from "./BackupImportConfirmModal.tsx";
 
 interface ShareExportModalProps {
   readonly isOpen: boolean;
@@ -40,7 +45,49 @@ export function ShareExportModal({ isOpen, onClose }: ShareExportModalProps) {
   const [dataFolderPath, setDataFolderPath] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<{
+    readonly rawJsonText: string;
+    readonly preview: BackupMergePreview;
+  } | null>(null);
+  const [isImportingBackup, setIsImportingBackup] = useState(false);
+  const [backupImportError, setBackupImportError] = useState<string | null>(
+    null,
+  );
   const importBackupInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleConfirmBackupImport = async (mode: BackupImportMode) => {
+    if (!pendingBackup) {
+      return;
+    }
+    setIsImportingBackup(true);
+    setBackupImportError(null);
+    setLocalError(null);
+    try {
+      const res = await facade.importFullBackupJson(pendingBackup.rawJsonText, {
+        mode,
+      });
+      setPendingBackup(null);
+      setBackupMessage(
+        mode === "merge" && res.summary
+          ? facade.t("backup.mergeSuccess", {
+              added: res.summary.addedPlaces,
+              updated: res.summary.updatedPlaces,
+              workspaces: res.workspaceCount,
+              places: res.placeCount,
+            })
+          : facade.t("backup.importSuccess", {
+              workspaces: res.workspaceCount,
+              places: res.placeCount,
+            }),
+      );
+    } catch (err) {
+      setBackupImportError(
+        err instanceof Error ? err.message : translations["backup.invalidFileError"],
+      );
+    } finally {
+      setIsImportingBackup(false);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen || isReadOnly) {
@@ -49,6 +96,8 @@ export function ShareExportModal({ isOpen, onClose }: ShareExportModalProps) {
     setExportMessage(null);
     setBackupMessage(null);
     setLocalError(null);
+    setPendingBackup(null);
+    setBackupImportError(null);
     setLastFilesMap(null);
     setSelectedIds(facade.getDefaultShareableWorkspaceIds());
   }, [isOpen, isReadOnly, facade]);
@@ -423,20 +472,19 @@ export function ShareExportModal({ isOpen, onClose }: ShareExportModalProps) {
                   event.target.value = "";
                   if (!file) return;
                   setLocalError(null);
+                  setBackupImportError(null);
                   void file
                     .text()
-                    .then((text) => facade.importFullBackupJson(text))
-                    .then((res) => {
-                      setBackupMessage(
-                        facade.t("backup.importSuccess", {
-                          workspaces: res.workspaceCount,
-                          places: res.placeCount,
-                        }),
-                      );
-                    })
+                    .then((text) =>
+                      facade.previewFullBackupImport(text).then((preview) => {
+                        setPendingBackup({ rawJsonText: text, preview });
+                      }),
+                    )
                     .catch((err) => {
                       setLocalError(
-                        err instanceof Error ? err.message : String(err),
+                        err instanceof Error
+                          ? err.message
+                          : translations["backup.invalidFileError"],
                       );
                     });
                 }}
@@ -479,6 +527,19 @@ export function ShareExportModal({ isOpen, onClose }: ShareExportModalProps) {
           </button>
         </div>
       </div>
+      <BackupImportConfirmModal
+        isOpen={pendingBackup !== null}
+        preview={pendingBackup?.preview ?? null}
+        isImporting={isImportingBackup}
+        errorMessage={backupImportError}
+        onConfirm={(mode) => void handleConfirmBackupImport(mode)}
+        onClose={() => {
+          if (!isImportingBackup) {
+            setPendingBackup(null);
+            setBackupImportError(null);
+          }
+        }}
+      />
     </div>,
     document.body,
   );

@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   Building2,
+  Cable,
   Check,
   ChevronDown,
   Download,
@@ -17,6 +18,7 @@ import {
   MoreHorizontal,
   Newspaper,
   Pencil,
+  Plane,
   Plus,
   Radar,
   Radio,
@@ -26,16 +28,24 @@ import {
   Search,
   Share2,
   Store,
+  SunMedium,
   Upload,
   Video,
+  X,
 } from "lucide-react";
 import { PortalPopover } from "../../components/PortalPopover.tsx";
 import { UI_Z_INDEX } from "../../components/ui-layout.ts";
-import type { BasemapMode, DeckLensMode } from "../../facade/index.ts";
+import type {
+  BackupImportMode,
+  BackupMergePreview,
+  BasemapMode,
+  DeckLensMode,
+} from "../../facade/index.ts";
 import {
   useWorldMapFacade,
   useWorldMapSnapshot,
 } from "../facade-context.tsx";
+import { BackupImportConfirmModal } from "../share-export/BackupImportConfirmModal.tsx";
 
 interface MobileTopBarProps {
   readonly onOpenSearchModal: () => void;
@@ -62,12 +72,21 @@ export function MobileTopBar({
   onOpenFeatureGuide,
 }: MobileTopBarProps) {
   const [openMenu, setOpenMenu] = useState<MobileToolbarMenu>("none");
+  const [advancedLayersOpen, setAdvancedLayersOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [renamingWorkspaceId, setRenamingWorkspaceId] = useState<string | null>(
     null,
   );
   const [renameDraft, setRenameDraft] = useState("");
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<{
+    readonly rawJsonText: string;
+    readonly preview: BackupMergePreview;
+  } | null>(null);
+  const [isImportingBackup, setIsImportingBackup] = useState(false);
+  const [backupImportError, setBackupImportError] = useState<string | null>(
+    null,
+  );
   const workspaceTriggerRef = useRef<HTMLButtonElement | null>(null);
   const layersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -93,6 +112,7 @@ export function MobileTopBar({
     osint,
     webcams,
     nearby,
+    story,
   } = useWorldMapSnapshot();
 
   const activeWorkspaceName =
@@ -105,6 +125,48 @@ export function MobileTopBar({
   const activeOsintCount =
     Object.values(osint.layers).filter((layer) => layer.enabled).length +
     (webcams.enabled ? 1 : 0);
+
+  const advancedActiveCount =
+    (deckLens !== "none" ? 1 : 0) +
+    (wayback.enabled ? 1 : 0) +
+    Object.values(osint.layers).filter((layer) => layer.enabled).length +
+    (webcams.enabled ? 1 : 0) +
+    (story.isActive ? 1 : 0);
+
+  const handleConfirmBackupImport = async (mode: BackupImportMode) => {
+    if (!pendingBackup) {
+      return;
+    }
+    setIsImportingBackup(true);
+    setBackupImportError(null);
+    try {
+      const res = await facade.importFullBackupJson(pendingBackup.rawJsonText, {
+        mode,
+      });
+      setPendingBackup(null);
+      setBackupNotice(
+        mode === "merge" && res.summary
+          ? facade.t("backup.mergeSuccess", {
+              added: res.summary.addedPlaces,
+              updated: res.summary.updatedPlaces,
+              workspaces: res.workspaceCount,
+              places: res.placeCount,
+            })
+          : facade.t("backup.importSuccess", {
+              workspaces: res.workspaceCount,
+              places: res.placeCount,
+            }),
+      );
+    } catch (error) {
+      setBackupImportError(
+        error instanceof Error
+          ? error.message
+          : translations["backup.invalidFileError"],
+      );
+    } finally {
+      setIsImportingBackup(false);
+    }
+  };
 
   return (
     <header
@@ -143,7 +205,7 @@ export function MobileTopBar({
           aria-expanded={openMenu === "workspace"}
           aria-label={translations["workspace.switchAria"]}
           style={{ flex: "1 1 auto", minWidth: 0 }}
-          className="mobile-touch-target inline-flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-2xl border border-slate-600/85 bg-slate-900/94 px-2.5 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md active:bg-slate-800"
+          className="mobile-touch-target inline-flex min-h-[44px] min-w-0 flex-1 items-center gap-1 rounded-2xl border border-slate-600/85 bg-slate-900/94 px-2 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur-md active:bg-slate-800"
         >
           <Globe2 className="h-4 w-4 shrink-0 text-sky-400" />
           <span className="min-w-0 flex-1 truncate text-left">
@@ -420,223 +482,353 @@ export function MobileTopBar({
         offsetY={8}
         role="dialog"
         ariaLabel={translations["mobile.mapControlsAria"]}
-        className="w-[min(20.5rem,calc(100vw-1.5rem))] max-h-[70dvh] space-y-3 overflow-y-auto rounded-2xl border border-slate-700/90 bg-slate-900/98 p-3 text-xs shadow-2xl backdrop-blur-xl"
+        className="w-[min(20.5rem,calc(100vw-1.5rem))] max-h-[70dvh] space-y-2.5 overflow-y-auto rounded-2xl border border-slate-700/90 bg-slate-900/98 p-3 text-xs shadow-2xl backdrop-blur-xl"
       >
-        {/* 2D / 3D Projection */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => facade.setProjection("mercator")}
-            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl font-medium ${
-              projection === "mercator"
-                ? "bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50"
-                : "bg-slate-950/70 text-slate-300"
-            }`}
-          >
-            <MapIcon className="h-4 w-4" />
-            <span>{translations["map.projection2d"]}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => facade.setProjection("globe")}
-            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl font-medium ${
-              projection === "globe"
-                ? "bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50"
-                : "bg-slate-950/70 text-slate-300"
-            }`}
-          >
-            <Globe className="h-4 w-4" />
-            <span>{translations["map.projection3d"]}</span>
-          </button>
-        </div>
+        {/* Daily Layers (Always visible for everyday navigation & exploration) */}
+        <div data-testid="mobile-daily-layers-section" className="space-y-2">
+          <p className="px-0.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            {translations["mobile.layersDailySection"]}
+          </p>
 
-        {/* Basemap Modes */}
-        <div className="grid grid-cols-3 gap-1.5">
-          {(
-            [
-              { mode: "dark" as BasemapMode, label: translations["basemap.dark"], icon: MapIcon },
-              { mode: "satellite" as BasemapMode, label: translations["basemap.satellite"], icon: Satellite },
-              { mode: "hybrid" as BasemapMode, label: translations["basemap.hybrid"], icon: Layers },
-            ] as const
-          ).map(({ mode, label, icon: Icon }) => (
+          {/* 2D / 3D Projection */}
+          <div className="grid grid-cols-2 gap-1.5">
             <button
-              key={mode}
               type="button"
-              onClick={() => facade.setBasemapMode(mode)}
-              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[11px] font-medium ${
-                basemapMode === mode
-                  ? "bg-cyan-500/25 text-cyan-100 ring-1 ring-cyan-400/50"
-                  : "bg-slate-950/70 text-slate-300"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span className="truncate">{label}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* Visual Lens Quick Switch */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              facade.setDeckLens("none");
-              facade.setVisualMode(visualMode === "choropleth" ? "both" : "choropleth");
-            }}
-            className={`flex min-h-[44px] items-center justify-center rounded-xl px-2.5 text-[11px] font-medium ${
-              deckLens === "none" && visualMode === "choropleth"
-                ? "bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-400/50"
-                : "bg-slate-950/70 text-slate-300"
-            }`}
-          >
-            {translations["lens.choropleth"]}
-          </button>
-          {(
-            [
-              { lens: "hexagon3d" as DeckLensMode, label: translations["lens.hexagon3d"] },
-              { lens: "heatmap" as DeckLensMode, label: translations["lens.heatmap"] },
-              { lens: "arc" as DeckLensMode, label: translations["lens.arc"] },
-            ] as const
-          ).map(({ lens, label }) => (
-            <button
-              key={lens}
-              type="button"
-              onClick={() =>
-                facade.setDeckLens(deckLens === lens ? "none" : lens)
-              }
-              className={`flex min-h-[44px] items-center justify-center rounded-xl px-2.5 text-[11px] font-medium ${
-                deckLens === lens
+              onClick={() => facade.setProjection("mercator")}
+              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl font-medium ${
+                projection === "mercator"
                   ? "bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50"
                   : "bg-slate-950/70 text-slate-300"
               }`}
             >
-              {label}
+              <MapIcon className="h-4 w-4" />
+              <span>{translations["map.projection2d"]}</span>
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => facade.setProjection("globe")}
+              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl font-medium ${
+                projection === "globe"
+                  ? "bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50"
+                  : "bg-slate-950/70 text-slate-300"
+              }`}
+            >
+              <Globe className="h-4 w-4" />
+              <span>{translations["map.projection3d"]}</span>
+            </button>
+          </div>
+
+          {/* Basemap Modes */}
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { mode: "dark" as BasemapMode, label: translations["basemap.dark"], icon: MapIcon },
+                { mode: "satellite" as BasemapMode, label: translations["basemap.satellite"], icon: Satellite },
+                { mode: "hybrid" as BasemapMode, label: translations["basemap.hybrid"], icon: Layers },
+              ] as const
+            ).map(({ mode, label, icon: Icon }) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => facade.setBasemapMode(mode)}
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[11px] font-medium ${
+                  basemapMode === mode
+                    ? "bg-cyan-500/25 text-cyan-100 ring-1 ring-cyan-400/50"
+                    : "bg-slate-950/70 text-slate-300"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span className="truncate">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Everyday Street POIs, 3D Buildings & Country Choropleth */}
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              data-testid="mobile-toggle-native-pois"
+              aria-pressed={nativePoisEnabled}
+              onClick={() => facade.toggleNativePois()}
+              className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                nativePoisEnabled
+                  ? "bg-amber-500/20 text-amber-100 ring-1 ring-amber-400/45"
+                  : "bg-slate-950/70 text-slate-300"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Store className="h-4 w-4 text-amber-300" />
+                {translations["basemap.nativePois"]}
+              </span>
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${nativePoisEnabled ? "bg-amber-400" : "bg-slate-600"}`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => facade.toggleBuildings3D()}
+              className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                buildings3DEnabled
+                  ? "bg-indigo-500/20 text-indigo-100 ring-1 ring-indigo-400/45"
+                  : "bg-slate-950/70 text-slate-300"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-indigo-300" />
+                {translations["basemap.buildings3d"]}
+              </span>
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${buildings3DEnabled ? "bg-indigo-400" : "bg-slate-600"}`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                facade.setDeckLens("none");
+                facade.setVisualMode(visualMode === "choropleth" ? "both" : "choropleth");
+              }}
+              className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                deckLens === "none" && visualMode === "choropleth"
+                  ? "bg-emerald-500/25 text-emerald-100 ring-1 ring-emerald-400/50"
+                  : "bg-slate-950/70 text-slate-300"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Globe2 className="h-4 w-4 text-emerald-300" />
+                {translations["lens.choropleth"]}
+              </span>
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  deckLens === "none" && visualMode === "choropleth"
+                    ? "bg-emerald-400"
+                    : "bg-slate-600"
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
-        {/* 3D Buildings, Wayback, Webcams & OSINT Quick Toggles */}
-        <div className="space-y-1.5 border-t border-slate-800 pt-2.5">
+        {/* Collapsible Advanced Exploration Layers (Default Collapsed) */}
+        <div className="border-t border-slate-800 pt-2">
           <button
             type="button"
-            onClick={() => facade.toggleBuildings3D()}
-            className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
-              buildings3DEnabled
-                ? "bg-indigo-500/20 text-indigo-100 ring-1 ring-indigo-400/45"
-                : "bg-slate-950/70 text-slate-300"
-            }`}
+            data-testid="mobile-advanced-layers-toggle"
+            aria-expanded={advancedLayersOpen}
+            onClick={() => setAdvancedLayersOpen((prev) => !prev)}
+            className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-slate-950/60 px-3 font-semibold text-slate-200 transition active:bg-slate-800"
           >
             <span className="inline-flex items-center gap-2">
-              <Building2 className="h-4 w-4 text-indigo-300" />
-              {translations["basemap.buildings3d"]}
+              <Layers className="h-4 w-4 text-cyan-300" />
+              <span>{translations["mobile.layersAdvancedToggle"]}</span>
             </span>
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${buildings3DEnabled ? "bg-indigo-400" : "bg-slate-600"}`}
-            />
+            <span className="inline-flex items-center gap-1.5">
+              {advancedActiveCount > 0 && (
+                <span
+                  data-testid="mobile-advanced-layers-badge"
+                  className="rounded-full border border-cyan-400/45 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-200"
+                >
+                  {facade.t("mobile.layersAdvancedActiveBadge", {
+                    count: advancedActiveCount,
+                  })}
+                </span>
+              )}
+              <ChevronDown
+                className={`h-4 w-4 text-slate-400 transition-transform ${
+                  advancedLayersOpen ? "rotate-180" : ""
+                }`}
+              />
+            </span>
           </button>
 
-          <button
-            type="button"
-            data-testid="mobile-toggle-native-pois"
-            aria-pressed={nativePoisEnabled}
-            onClick={() => facade.toggleNativePois()}
-            className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
-              nativePoisEnabled
-                ? "bg-amber-500/20 text-amber-100 ring-1 ring-amber-400/45"
-                : "bg-slate-950/70 text-slate-300"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2">
-              <Store className="h-4 w-4 text-amber-300" />
-              {translations["basemap.nativePois"]}
-            </span>
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${nativePoisEnabled ? "bg-amber-400" : "bg-slate-600"}`}
-            />
-          </button>
+          {advancedLayersOpen && (
+            <div
+              data-testid="mobile-advanced-layers-content"
+              className="mt-2 space-y-2"
+            >
+              {/* deck.gl 3D Lenses */}
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { lens: "hexagon3d" as DeckLensMode, label: translations["lens.hexagon3d"] },
+                    { lens: "heatmap" as DeckLensMode, label: translations["lens.heatmap"] },
+                    { lens: "arc" as DeckLensMode, label: translations["lens.arc"] },
+                  ] as const
+                ).map(({ lens, label }) => (
+                  <button
+                    key={lens}
+                    type="button"
+                    onClick={() =>
+                      facade.setDeckLens(deckLens === lens ? "none" : lens)
+                    }
+                    className={`flex min-h-[44px] items-center justify-center rounded-xl px-2 text-center text-[11px] font-medium ${
+                      deckLens === lens
+                        ? "bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50"
+                        : "bg-slate-950/70 text-slate-300"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setOpenMenu("none");
-              void facade.toggleWayback();
-            }}
-            className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
-              wayback.enabled
-                ? "bg-amber-500/20 text-amber-100 ring-1 ring-amber-400/45"
-                : "bg-slate-950/70 text-slate-300"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2">
-              <History className="h-4 w-4 text-amber-300" />
-              {translations["wayback.button"]}
-            </span>
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${wayback.enabled ? "bg-amber-400" : "bg-slate-600"}`}
-            />
-          </button>
+              {/* Wayback, OSINT, Webcams & Story Mode */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu("none");
+                    void facade.toggleWayback();
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                    wayback.enabled
+                      ? "bg-amber-500/20 text-amber-100 ring-1 ring-amber-400/45"
+                      : "bg-slate-950/70 text-slate-300"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <History className="h-4 w-4 text-amber-300" />
+                    {translations["wayback.button"]}
+                  </span>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${wayback.enabled ? "bg-amber-400" : "bg-slate-600"}`}
+                  />
+                </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              facade.setWebcamsLayerEnabled(!webcams.enabled);
-            }}
-            className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
-              webcams.enabled
-                ? "bg-rose-500/20 text-rose-100 ring-1 ring-rose-400/45"
-                : "bg-slate-950/70 text-slate-300"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2">
-              <Video className="h-4 w-4 text-rose-300" />
-              {translations["webcam.layerTitle"]}
-            </span>
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${webcams.enabled ? "bg-rose-400" : "bg-slate-600"}`}
-            />
-          </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void facade.toggleOsintLayer(
+                      "earthquakes",
+                      !osint.layers.earthquakes.enabled,
+                    );
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                    osint.layers.earthquakes.enabled
+                      ? "bg-amber-500/20 text-amber-100 ring-1 ring-amber-400/45"
+                      : "bg-slate-950/70 text-slate-300"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Radio className="h-4 w-4 text-amber-400" />
+                    {translations["osint.layerEarthquakes"]}
+                  </span>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${osint.layers.earthquakes.enabled ? "bg-amber-400" : "bg-slate-600"}`}
+                  />
+                </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              void facade.toggleOsintLayer(
-                "earthquakes",
-                !osint.layers.earthquakes.enabled,
-              );
-            }}
-            className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
-              osint.layers.earthquakes.enabled
-                ? "bg-amber-500/20 text-amber-100 ring-1 ring-amber-400/45"
-                : "bg-slate-950/70 text-slate-300"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2">
-              <Radio className="h-4 w-4 text-amber-400" />
-              {translations["osint.layerEarthquakes"]}
-            </span>
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${osint.layers.earthquakes.enabled ? "bg-amber-400" : "bg-slate-600"}`}
-            />
-          </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void facade.toggleOsintLayer(
+                      "submarine_cables",
+                      !osint.layers.submarine_cables.enabled,
+                    );
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                    osint.layers.submarine_cables.enabled
+                      ? "bg-cyan-500/20 text-cyan-100 ring-1 ring-cyan-400/45"
+                      : "bg-slate-950/70 text-slate-300"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Cable className="h-4 w-4 text-cyan-400" />
+                    {translations["osint.layerCables"]}
+                  </span>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${osint.layers.submarine_cables.enabled ? "bg-cyan-400" : "bg-slate-600"}`}
+                  />
+                </button>
 
-          <button
-            type="button"
-            disabled={places.length < 2}
-            onClick={() => {
-              setOpenMenu("none");
-              facade.enterStoryMode();
-            }}
-            className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-semibold ${
-              places.length >= 2
-                ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/45"
-                : "bg-slate-950/50 text-slate-500 opacity-60"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2">
-              <Film className="h-4 w-4 text-amber-300" />
-              {translations["story.enterButton"]}
-            </span>
-          </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void facade.toggleOsintLayer(
+                      "live_flights",
+                      !osint.layers.live_flights.enabled,
+                    );
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                    osint.layers.live_flights.enabled
+                      ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/45"
+                      : "bg-slate-950/70 text-slate-300"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Plane className="h-4 w-4 text-sky-400" />
+                    {translations["osint.layerFlights"]}
+                  </span>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${osint.layers.live_flights.enabled ? "bg-sky-400" : "bg-slate-600"}`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    void facade.toggleOsintLayer(
+                      "solar_terminator",
+                      !osint.layers.solar_terminator.enabled,
+                    );
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                    osint.layers.solar_terminator.enabled
+                      ? "bg-indigo-500/20 text-indigo-100 ring-1 ring-indigo-400/45"
+                      : "bg-slate-950/70 text-slate-300"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <SunMedium className="h-4 w-4 text-indigo-300" />
+                    {translations["osint.layerSolar"]}
+                  </span>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${osint.layers.solar_terminator.enabled ? "bg-indigo-400" : "bg-slate-600"}`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    facade.setWebcamsLayerEnabled(!webcams.enabled);
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-medium ${
+                    webcams.enabled
+                      ? "bg-rose-500/20 text-rose-100 ring-1 ring-rose-400/45"
+                      : "bg-slate-950/70 text-slate-300"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Video className="h-4 w-4 text-rose-300" />
+                    {translations["webcam.layerTitle"]}
+                  </span>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${webcams.enabled ? "bg-rose-400" : "bg-slate-600"}`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={places.length < 2}
+                  onClick={() => {
+                    setOpenMenu("none");
+                    facade.enterStoryMode();
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 font-semibold ${
+                    places.length >= 2
+                      ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/45"
+                      : "bg-slate-950/50 text-slate-500 opacity-60"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Film className="h-4 w-4 text-amber-300" />
+                    {translations["story.enterButton"]}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </PortalPopover>
 
@@ -788,16 +980,22 @@ export function MobileTopBar({
                 const file = event.target.files?.[0];
                 event.target.value = "";
                 if (!file) return;
-                void file.text().then((text) =>
-                  facade.importFullBackupJson(text).then((res) => {
+                setBackupImportError(null);
+                void file
+                  .text()
+                  .then((text) =>
+                    facade.previewFullBackupImport(text).then((preview) => {
+                      setOpenMenu("none");
+                      setPendingBackup({ rawJsonText: text, preview });
+                    }),
+                  )
+                  .catch((error) => {
                     setBackupNotice(
-                      facade.t("backup.importSuccess", {
-                        workspaces: res.workspaceCount,
-                        places: res.placeCount,
-                      }),
+                      error instanceof Error
+                        ? error.message
+                        : translations["backup.invalidFileError"],
                     );
-                  }),
-                );
+                  });
               }}
             />
 
@@ -821,6 +1019,37 @@ export function MobileTopBar({
           </div>
         )}
       </PortalPopover>
+
+      {backupNotice && openMenu === "none" && (
+        <div
+          data-testid="mobile-backup-toast"
+          className={`pointer-events-auto mx-auto mt-2 flex max-w-sm items-center justify-between gap-2 rounded-xl border border-emerald-400/40 bg-slate-900/95 px-3 py-2 text-[11px] text-emerald-200 shadow-xl backdrop-blur-md ${UI_Z_INDEX.TOOLTIPS_AND_TOASTS}`}
+        >
+          <span className="leading-snug">{backupNotice}</span>
+          <button
+            type="button"
+            onClick={() => setBackupNotice(null)}
+            aria-label={translations["editor.closeAria"]}
+            className="shrink-0 rounded-lg p-1 text-emerald-300/80 hover:bg-emerald-500/15 hover:text-emerald-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <BackupImportConfirmModal
+        isOpen={pendingBackup !== null}
+        preview={pendingBackup?.preview ?? null}
+        isImporting={isImportingBackup}
+        errorMessage={backupImportError}
+        onConfirm={(mode) => void handleConfirmBackupImport(mode)}
+        onClose={() => {
+          if (!isImportingBackup) {
+            setPendingBackup(null);
+            setBackupImportError(null);
+          }
+        }}
+      />
     </header>
   );
 }

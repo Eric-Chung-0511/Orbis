@@ -610,6 +610,9 @@ export type TranslationKey =
   | "mobile.placesTitle"
   | "mobile.placesCountShort"
   | "mobile.readOnlyShort"
+  | "mobile.layersDailySection"
+  | "mobile.layersAdvancedToggle"
+  | "mobile.layersAdvancedActiveBadge"
   | "panel.minimizeButton"
   | "panel.expandPlacesTooltip"
   | "panel.expandAnalyticsTooltip"
@@ -647,6 +650,27 @@ export type TranslationKey =
   | "backup.importJsonButton"
   | "backup.exportSuccess"
   | "backup.importSuccess"
+  | "backup.mergeSuccess"
+  | "backup.previewModalTitle"
+  | "backup.previewSubtitle"
+  | "backup.previewIncomingLabel"
+  | "backup.previewMergeChangesTitle"
+  | "backup.previewNoNewChanges"
+  | "backup.previewStatAddedWorkspaces"
+  | "backup.previewStatAddedPlaces"
+  | "backup.previewStatUpdatedPlaces"
+  | "backup.previewStatUnchangedPlaces"
+  | "backup.previewStatVisitLogs"
+  | "backup.previewStatExtras"
+  | "backup.modeLabel"
+  | "backup.modeMergeTitle"
+  | "backup.modeMergeDesc"
+  | "backup.modeReplaceTitle"
+  | "backup.modeReplaceDesc"
+  | "backup.confirmMergeButton"
+  | "backup.confirmReplaceButton"
+  | "backup.cancelButton"
+  | "backup.invalidFileError"
   | "inspect.cardAria"
   | "inspect.sourceSearch"
   | "inspect.sourceMapTap"
@@ -1108,12 +1132,45 @@ export interface FullWorkspaceBackupBundle {
   readonly webcams: readonly LiveWebcamItem[];
 }
 
+export type BackupImportMode = "merge" | "replace";
+
+export interface BackupMergeSummary {
+  readonly addedWorkspaces: number;
+  readonly updatedWorkspaces: number;
+  readonly addedPlaces: number;
+  readonly updatedPlaces: number;
+  readonly unchangedPlaces: number;
+  readonly mergedVisitLogsAdded: number;
+  readonly addedTracks: number;
+  readonly addedBookmarks: number;
+  readonly addedClocks: number;
+  readonly addedWebcams: number;
+}
+
+export interface BackupMergePreview {
+  readonly incomingExportedAt: string;
+  readonly incomingWorkspaceCount: number;
+  readonly incomingPlaceCount: number;
+  readonly incomingTrackCount: number;
+  readonly incomingBookmarkCount: number;
+  readonly incomingClockCount: number;
+  readonly incomingWebcamCount: number;
+  readonly localWorkspaceCount: number;
+  readonly localPlaceCount: number;
+  readonly mergeSummary: BackupMergeSummary;
+  readonly resultingWorkspaceCount: number;
+  readonly resultingPlaceCount: number;
+}
+
 export interface ImportFullBackupResult {
   readonly workspaceCount: number;
   readonly placeCount: number;
   readonly trackCount: number;
   readonly bookmarkCount: number;
   readonly clockCount: number;
+  readonly webcamCount?: number;
+  readonly mode?: BackupImportMode;
+  readonly summary?: BackupMergeSummary;
 }
 
 /**
