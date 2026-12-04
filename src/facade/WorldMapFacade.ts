@@ -26,16 +26,6 @@ import {
   WorkspaceDatasetManager,
 } from "../coordinators/index.ts";
 import type { CameraBookmark } from "../domain/bookmark-schema.ts";
-import {
-  WORLD_CLOCK_HUB_PRESETS,
-  type CreateWorldClockInput,
-  type WorldClockItem,
-} from "../domain/world-clock-schema.ts";
-import type {
-  CreateLiveWebcamInput,
-  LiveWebcamItem,
-  UpdateLiveWebcamInput,
-} from "../domain/webcam-schema.ts";
 import type {
   Coordinates,
   CountryCode,
@@ -56,14 +46,11 @@ import type {
   CleanMapPngOptions,
   CountryCatalogEntry,
   CountryIntelNewsScope,
-  CountryIntelState,
   CountryIntelTimeWindow,
   CountryIntelTopic,
-  DeckHoverTooltip,
   DeckLensConfig,
   DeckLensMode,
   EarthquakeFeedId,
-  EditorMode,
   ExportSnapshotResult,
   ExternalPortalKind,
   FullWorkspaceBackupBundle,
@@ -73,9 +60,7 @@ import type {
   ImportDatasetRequest,
   ImportFullBackupResult,
   ImportPreviewResult,
-  InspectedLocationState,
   LocaleCode,
-  MapContextMenuState,
   MapRenderedFeatureHint,
   MultiFormatImportCommitRequest,
   MultiFormatImportCommitResult,
@@ -87,22 +72,17 @@ import type {
   NearbyRadiusMeters,
   OsintLayerId,
   OsintSelectedFeature,
-  OverlayComparisonRow,
-  OverlayWorkspaceDataset,
   PendingTakeoutGeocodeItem,
   PhotoIngestDraft,
   PlaceCategoryFilter,
   PlaceStatusFilter,
-  PreviousCameraState,
   ProjectionMode,
   ReadOnlySnapshotBundle,
-  ReverseGeocodingPrefill,
   RightDrawerTab,
   SavedNearbyPlaceItem,
   SelectedTrackInfo,
   SmartViewResetResult,
   SnapshotExportOptions,
-  SpatialQueryTelemetry,
   SpatialToolMode,
   StoryPlaybackSpeed,
   StoryRouteBuildOptions,
@@ -112,14 +92,20 @@ import type {
   TransitLookupState,
   TranslationKey,
   TravelEstimate,
-  TripPlannerState,
   TripTravelMode,
-  UserLocationState,
-  ValidationIssue,
   WaybackListMode,
   WebcamCategoryFilter,
   WorldMapSnapshot,
 } from "../domain/types.ts";
+import type {
+  CreateLiveWebcamInput,
+  LiveWebcamItem,
+  UpdateLiveWebcamInput,
+} from "../domain/webcam-schema.ts";
+import type {
+  CreateWorldClockInput,
+  WorldClockItem,
+} from "../domain/world-clock-schema.ts";
 import {
   DEFAULT_TRAVEL_COLOR_SCHEME,
   type BilingualText,
@@ -127,6 +113,16 @@ import {
   type VisualMode,
   type WorkspaceMetadata,
 } from "../domain/workspace-schema.ts";
+import {
+  createInitialFacadeState,
+  type FacadeContext,
+  type FacadeCoordinators,
+  type FacadeMutableState,
+} from "./internal/FacadeContext.ts";
+import { IntelOverlayController } from "./internal/IntelOverlayController.ts";
+import { OutingExplorationController } from "./internal/OutingExplorationController.ts";
+import { PlaceWorkspaceController } from "./internal/PlaceWorkspaceController.ts";
+import { SnapshotAssembler } from "./internal/SnapshotAssembler.ts";
 
 export interface WorldMapFacadeDependencies {
   readonly appMode?: AppMode;
@@ -161,187 +157,202 @@ type SnapshotListener = () => void;
 /**
  * Layer 1 Facade:
  * Single unified entry point exposed to the ultra-thin React 19 View layer.
- * Enforces hard AppMode ("studio" | "viewer") security guards on every write method,
- * orchestrates all 8 Layer 2 Coordinators, and broadcasts immutable WorldMapSnapshot
- * updates via Observer/Pub-Sub.
+ * Enforces hard AppMode ("studio" | "pwa" | "viewer") security guards on every
+ * write method, composes all 24 Layer 2 Coordinators via modular internal
+ * controllers, and broadcasts immutable WorldMapSnapshot updates via Pub-Sub.
  */
 export class WorldMapFacade {
   private readonly appMode: AppMode;
-  private readonly mapCoordinator: MapEngineCoordinator;
-  private readonly placeRepository: PlaceRepositoryManager;
-  private readonly filterCoordinator: FilterSearchCoordinator;
-  private readonly countryHubRegistry: CountryHubRegistry;
-  private readonly localeCoordinator: LocaleCoordinator;
-  private readonly workspaceManager: WorkspaceDatasetManager;
-  private readonly analyticsCoordinator: AnalyticsCoordinator;
-  private readonly snapshotExportCoordinator: SnapshotExportCoordinator;
-  private readonly countryIntelCoordinator: CountryIntelCoordinator;
-  private readonly geocodingCoordinator: GeocodingCoordinator;
-  private readonly locationInspectCoordinator: LocationInspectCoordinator;
-  private readonly nearbyDiscoveryCoordinator: NearbyDiscoveryCoordinator;
-  private readonly bookmarkCoordinator: BookmarkCoordinator;
-  private readonly spatialToolCoordinator: SpatialToolCoordinator;
-  private readonly timelineCoordinator: TimelinePlaybackCoordinator;
-  private readonly storyModeCoordinator: StoryModeCoordinator;
-  private readonly tripPlannerCoordinator: TripPlannerCoordinator;
-  private readonly photoIngestCoordinator: PhotoIngestCoordinator;
-  private readonly basemapStyleCoordinator: BasemapStyleCoordinator;
-  private readonly osintFeedCoordinator: OsintFeedCoordinator;
-  private readonly waybackCoordinator: WaybackCoordinator;
-  private readonly weatherCoordinator: WeatherCoordinator;
-  private readonly worldClockCoordinator: WorldClockCoordinator;
-  private readonly liveWebcamCoordinator: LiveWebcamCoordinator;
+  private readonly coordinators: FacadeCoordinators;
+  private readonly state: FacadeMutableState;
   private readonly listeners = new Set<SnapshotListener>();
 
-  private activeHubCode: CountryCode | "WORLD" = "WORLD";
-  private selectedPlaceId: string | null = null;
-  private inspectedLocation: InspectedLocationState | null = null;
-  private inspectionSequence = 0;
-  private userGpsLocation: Coordinates | null = null;
-  private userGpsAccuracyMeters: number | null = null;
-  private userLocation: UserLocationState | null = null;
-  private previousCameraState: PreviousCameraState | null = null;
-  private previousCameraDismissTimer: ReturnType<typeof setTimeout> | null =
-    null;
-  private mobileSheetCollapseToken = 0;
-  private lastRandomPickedPlaceId: string | null = null;
-  private tracksVisible = true;
-  private selectedTrack: SelectedTrackInfo | null = null;
-  private editorMode: EditorMode = "closed";
-  private draftCoordinates: Coordinates | null = null;
-  private draftLocationPrefill: ReverseGeocodingPrefill | null = null;
-  private isReverseGeocoding = false;
-  private reverseGeocodeSequence = 0;
-  private isPickCoordinateMode = false;
-  private pendingPhotoDraftIdForPick: string | null = null;
-  private photoIngestDrafts: PhotoIngestDraft[] = [];
-  private isIngestingPhotos = false;
-  private radiusQuerySequence = 0;
-  private rulerRoadSequence = 0;
-  private rulerRoadAbortController: AbortController | null = null;
-  private contextMenu: MapContextMenuState | null = null;
-  private currentZoom = 1.6;
-  private currentCenterLat = 25.0339;
-  private currentPitch = 0;
-  private currentBearing = 0;
-  private isAnalyticsOpen = false;
-  private analyticsOpenBeforeStory: boolean | null = null;
-  private rightDrawerTab: RightDrawerTab = "analytics";
-  private countryIntel: CountryIntelState;
-  private countryIntelSequence = 0;
-  private countryIntelAbortController: AbortController | null = null;
-  private isExportingPng = false;
-  private lastPngExportMessage: string | null = null;
-  private deckHoverTooltip: DeckHoverTooltip | null = null;
-  private overlayCache = new Map<string, readonly PlaceFeature[]>();
-  private overlayDatasets: readonly OverlayWorkspaceDataset[] = [];
-  private latestEngineAnalytics: AnalyticsSummary | null = null;
-  private latestOverlayComparisons: readonly OverlayComparisonRow[] = [];
-  private latestTelemetry: SpatialQueryTelemetry;
-  private analyticsSequence = 0;
+  private readonly snapshotAssembler: SnapshotAssembler;
+  private readonly placeWorkspace: PlaceWorkspaceController;
+  private readonly outingExploration: OutingExplorationController;
+  private readonly intelOverlay: IntelOverlayController;
 
-  private isMapReady = false;
-  private isLoading = false;
-  private isSaving = false;
-  private errorMessage: string | null = null;
-  private validationIssues: readonly ValidationIssue[] = [];
   private snapshot: WorldMapSnapshot;
 
   public constructor(deps: WorldMapFacadeDependencies = {}) {
     const storageCoordinators = createStorageBoundCoordinators(deps.appMode);
     this.appMode = deps.appMode ?? storageCoordinators.appMode;
 
-    this.localeCoordinator = deps.localeCoordinator ?? new LocaleCoordinator();
-    this.mapCoordinator =
+    const localeCoordinator = deps.localeCoordinator ?? new LocaleCoordinator();
+    const mapCoordinator =
       deps.mapCoordinator ??
       new MapEngineCoordinator({
-        initialLocale: this.localeCoordinator.getLocale(),
+        initialLocale: localeCoordinator.getLocale(),
       });
-    this.mapCoordinator.setLocale(this.localeCoordinator.getLocale());
-    this.placeRepository =
-      deps.placeRepository ?? storageCoordinators.placeRepository;
-    this.filterCoordinator =
+    mapCoordinator.setLocale(localeCoordinator.getLocale());
+    const filterCoordinator =
       deps.filterCoordinator ?? new FilterSearchCoordinator();
-    this.countryHubRegistry =
-      deps.countryHubRegistry ?? new CountryHubRegistry();
-    this.workspaceManager =
-      deps.workspaceManager ?? storageCoordinators.workspaceManager;
-    this.analyticsCoordinator =
-      deps.analyticsCoordinator ?? new AnalyticsCoordinator();
-    this.snapshotExportCoordinator =
-      deps.snapshotExportCoordinator ??
-      storageCoordinators.snapshotExportCoordinator;
-    this.countryIntelCoordinator =
+    const countryIntelCoordinator =
       deps.countryIntelCoordinator ??
       new CountryIntelCoordinator({ appMode: this.appMode });
-    this.geocodingCoordinator =
-      deps.geocodingCoordinator ??
-      new GeocodingCoordinator({ appMode: this.appMode });
-    this.locationInspectCoordinator =
-      deps.locationInspectCoordinator ??
-      new LocationInspectCoordinator({ appMode: this.appMode });
-    this.nearbyDiscoveryCoordinator =
-      deps.nearbyDiscoveryCoordinator ??
-      new NearbyDiscoveryCoordinator({ appMode: this.appMode });
-    this.bookmarkCoordinator =
-      deps.bookmarkCoordinator ?? storageCoordinators.bookmarkCoordinator;
-    this.spatialToolCoordinator =
-      deps.spatialToolCoordinator ?? new SpatialToolCoordinator();
-    this.timelineCoordinator =
-      deps.timelineCoordinator ??
-      new TimelinePlaybackCoordinator(this.filterCoordinator);
-    this.storyModeCoordinator =
-      deps.storyModeCoordinator ?? new StoryModeCoordinator();
-    this.tripPlannerCoordinator =
-      deps.tripPlannerCoordinator ??
-      new TripPlannerCoordinator({ appMode: this.appMode });
-    this.storyModeCoordinator.bindCallbacks({
+    const analyticsCoordinator =
+      deps.analyticsCoordinator ?? new AnalyticsCoordinator();
+
+    this.coordinators = {
+      mapCoordinator,
+      placeRepository:
+        deps.placeRepository ?? storageCoordinators.placeRepository,
+      filterCoordinator,
+      countryHubRegistry: deps.countryHubRegistry ?? new CountryHubRegistry(),
+      localeCoordinator,
+      workspaceManager:
+        deps.workspaceManager ?? storageCoordinators.workspaceManager,
+      analyticsCoordinator,
+      snapshotExportCoordinator:
+        deps.snapshotExportCoordinator ??
+        storageCoordinators.snapshotExportCoordinator,
+      countryIntelCoordinator,
+      geocodingCoordinator:
+        deps.geocodingCoordinator ??
+        new GeocodingCoordinator({ appMode: this.appMode }),
+      locationInspectCoordinator:
+        deps.locationInspectCoordinator ??
+        new LocationInspectCoordinator({ appMode: this.appMode }),
+      nearbyDiscoveryCoordinator:
+        deps.nearbyDiscoveryCoordinator ??
+        new NearbyDiscoveryCoordinator({ appMode: this.appMode }),
+      bookmarkCoordinator:
+        deps.bookmarkCoordinator ?? storageCoordinators.bookmarkCoordinator,
+      spatialToolCoordinator:
+        deps.spatialToolCoordinator ?? new SpatialToolCoordinator(),
+      timelineCoordinator:
+        deps.timelineCoordinator ??
+        new TimelinePlaybackCoordinator(filterCoordinator),
+      storyModeCoordinator:
+        deps.storyModeCoordinator ?? new StoryModeCoordinator(),
+      tripPlannerCoordinator:
+        deps.tripPlannerCoordinator ??
+        new TripPlannerCoordinator({ appMode: this.appMode }),
+      photoIngestCoordinator:
+        deps.photoIngestCoordinator ??
+        storageCoordinators.photoIngestCoordinator,
+      basemapStyleCoordinator:
+        deps.basemapStyleCoordinator ?? new BasemapStyleCoordinator(),
+      osintFeedCoordinator:
+        deps.osintFeedCoordinator ?? storageCoordinators.osintFeedCoordinator,
+      waybackCoordinator: deps.waybackCoordinator ?? new WaybackCoordinator(),
+      weatherCoordinator: deps.weatherCoordinator ?? new WeatherCoordinator(),
+      worldClockCoordinator:
+        deps.worldClockCoordinator ??
+        storageCoordinators.worldClockCoordinator,
+      liveWebcamCoordinator:
+        deps.liveWebcamCoordinator ??
+        storageCoordinators.liveWebcamCoordinator,
+    };
+
+    this.state = createInitialFacadeState(
+      this.coordinators.countryIntelCoordinator,
+      this.coordinators.analyticsCoordinator,
+    );
+
+    const ctx: FacadeContext = {
+      appMode: this.appMode,
+      coordinators: this.coordinators,
+      state: this.state,
+      isReadOnly: () => this.isReadOnly(),
+      assertStudioMode: (op) => this.assertStudioMode(op),
+      publish: () => this.publish(),
+      clearErrors: () => this.clearErrors(),
+      t: (key, params) => this.t(key, params),
+      getCountryDisplayName: (code) => this.getCountryDisplayName(code),
+      composeCombinedAttribution: () =>
+        this.snapshotAssembler.composeCombinedAttribution(),
+      syncMapAndAnalytics: () => this.syncMapAndAnalytics(),
+      runEngineAnalyticsNow: (field) => this.runEngineAnalyticsNow(field),
+      setPickCoordinateModeInternal: (enabled) =>
+        this.setPickCoordinateModeInternal(enabled),
+      clearSpatialToolInternal: () =>
+        this.outingExploration.clearSpatialToolInternal(),
+      syncSpatialOverlayToMap: () =>
+        this.outingExploration.syncSpatialOverlayToMap(),
+      syncWaybackToMap: () => this.intelOverlay.syncWaybackToMap(),
+      syncNearbyOverlayToMap: () =>
+        this.outingExploration.syncNearbyOverlayToMap(),
+      syncTripOverlayToMap: () => this.outingExploration.syncTripOverlayToMap(),
+      rebuildOverlayDatasetsFromCache: () =>
+        this.placeWorkspace.rebuildOverlayDatasetsFromCache(),
+      syncDefaultLensWeightForWorkspace: (ws) =>
+        this.placeWorkspace.syncDefaultLensWeightForWorkspace(ws),
+      focusCameraForWorkspace: (ws) =>
+        this.placeWorkspace.focusCameraForWorkspace(ws),
+      resolveWorkspaceIdForMutation: () =>
+        this.placeWorkspace.resolveWorkspaceIdForMutation(),
+      recordPreviousCameraBeforeJump: () =>
+        this.outingExploration.recordPreviousCameraBeforeJump(),
+      armPreviousCameraDismissTimer: () =>
+        this.outingExploration.armPreviousCameraDismissTimer(),
+      clearPreviousCameraDismissTimer: () =>
+        this.outingExploration.clearPreviousCameraDismissTimer(),
+      closeMapContextMenu: () => this.outingExploration.closeMapContextMenu(),
+      openExternalUrl: (url) => this.intelOverlay.openExternalUrl(url),
+      fetchWeatherForCoordinates: (coords, opts) =>
+        this.intelOverlay.fetchWeatherForCoordinates(coords, opts),
+      fetchCountryIntel: (code, topic, opts) =>
+        this.intelOverlay.fetchCountryIntel(code, topic, opts),
+      syncCountryIntelForLocation: (params) =>
+        this.intelOverlay.syncCountryIntelForLocation(params),
+      setRightDrawerTab: (tab) => this.intelOverlay.setRightDrawerTab(tab),
+      selectPlace: (id, opts) => this.placeWorkspace.selectPlace(id, opts),
+      createPlace: (input) => this.placeWorkspace.createPlace(input),
+      updatePlace: (id, input) => this.placeWorkspace.updatePlace(id, input),
+      switchWorkspace: (id) => this.placeWorkspace.switchWorkspace(id),
+      enterStoryMode: (opts) => this.intelOverlay.enterStoryMode(opts),
+      pinIngestedPhoto: (draftId, coords) =>
+        this.placeWorkspace.pinIngestedPhoto(draftId, coords),
+      handleCoordinatePicked: (coords) =>
+        this.placeWorkspace.handleCoordinatePicked(coords),
+      runRadiusQueryNow: () => this.outingExploration.runRadiusQueryNow(),
+      abortDistanceRulerRoadRoute: () =>
+        this.outingExploration.abortDistanceRulerRoadRoute(),
+      runDistanceRulerRoadRoute: (start, end) =>
+        this.outingExploration.runDistanceRulerRoadRoute(start, end),
+      resolveRandomPickPool: (filtered) =>
+        this.snapshotAssembler.resolveRandomPickPool(filtered),
+    };
+
+    this.snapshotAssembler = new SnapshotAssembler(ctx);
+    this.placeWorkspace = new PlaceWorkspaceController(ctx);
+    this.outingExploration = new OutingExplorationController(ctx);
+    this.intelOverlay = new IntelOverlayController(ctx);
+
+    this.coordinators.storyModeCoordinator.bindCallbacks({
       onStateChange: () => {
         this.publish();
       },
       onRenderData: (renderData) => {
-        this.mapCoordinator.syncStoryOverlay(renderData);
+        this.coordinators.mapCoordinator.syncStoryOverlay(renderData);
       },
       onCameraTarget: (target) => {
-        this.mapCoordinator.flyTo(target);
+        this.coordinators.mapCoordinator.flyTo(target);
       },
     });
-    this.photoIngestCoordinator =
-      deps.photoIngestCoordinator ?? storageCoordinators.photoIngestCoordinator;
-    this.basemapStyleCoordinator =
-      deps.basemapStyleCoordinator ?? new BasemapStyleCoordinator();
-    this.osintFeedCoordinator =
-      deps.osintFeedCoordinator ?? storageCoordinators.osintFeedCoordinator;
-    this.waybackCoordinator =
-      deps.waybackCoordinator ?? new WaybackCoordinator();
-    this.weatherCoordinator =
-      deps.weatherCoordinator ?? new WeatherCoordinator();
-    this.worldClockCoordinator =
-      deps.worldClockCoordinator ?? storageCoordinators.worldClockCoordinator;
-    this.liveWebcamCoordinator =
-      deps.liveWebcamCoordinator ?? storageCoordinators.liveWebcamCoordinator;
-    this.liveWebcamCoordinator.setOnChange(() => {
-      this.mapCoordinator.syncWebcamsOverlay(
-        this.liveWebcamCoordinator.getOverlayRenderData(),
+    this.coordinators.liveWebcamCoordinator.setOnChange(() => {
+      this.coordinators.mapCoordinator.syncWebcamsOverlay(
+        this.coordinators.liveWebcamCoordinator.getOverlayRenderData(),
       );
       this.publish();
     });
-    this.osintFeedCoordinator.bindChangeHandler(() => {
-      this.mapCoordinator.syncOsintOverlay(
-        this.osintFeedCoordinator.getRenderData(),
+    this.coordinators.osintFeedCoordinator.bindChangeHandler(() => {
+      this.coordinators.mapCoordinator.syncOsintOverlay(
+        this.coordinators.osintFeedCoordinator.getRenderData(),
       );
       this.publish();
     });
-    this.timelineCoordinator.bindChangeHandler(() => {
+    this.coordinators.timelineCoordinator.bindChangeHandler(() => {
       this.syncMapAndAnalytics();
       void this.runEngineAnalyticsNow();
       this.publish();
     });
-    this.countryIntel = this.countryIntelCoordinator.createIdleState("general");
 
-    this.latestTelemetry = this.analyticsCoordinator.getLastTelemetry();
-    this.snapshot = this.buildSnapshot();
+    this.snapshot = this.snapshotAssembler.buildSnapshot();
   }
+
+  // ---- Mode, Snapshot Subscription & Locale ----
 
   public getAppMode(): AppMode {
     return this.appMode;
@@ -363,20 +374,20 @@ export class WorldMapFacade {
   };
 
   public getLocale(): LocaleCode {
-    return this.localeCoordinator.getLocale();
+    return this.coordinators.localeCoordinator.getLocale();
   }
 
   public setLocale(locale: LocaleCode): void {
-    const nextLocale = this.localeCoordinator.setLocale(locale);
-    this.mapCoordinator.setLocale(nextLocale);
-    if (this.countryIntel.countryCode) {
+    const nextLocale = this.coordinators.localeCoordinator.setLocale(locale);
+    this.coordinators.mapCoordinator.setLocale(nextLocale);
+    if (this.state.countryIntel.countryCode) {
       void this.fetchCountryIntel(
-        this.countryIntel.countryCode,
-        this.countryIntel.topic,
+        this.state.countryIntel.countryCode,
+        this.state.countryIntel.topic,
         {
-          timeWindow: this.countryIntel.timeWindow,
-          placeName: this.countryIntel.requestedPlaceName,
-          preferPlaceNews: this.countryIntel.newsScope === "place",
+          timeWindow: this.state.countryIntel.timeWindow,
+          placeName: this.state.countryIntel.requestedPlaceName,
+          preferPlaceNews: this.state.countryIntel.newsScope === "place",
         },
       );
     }
@@ -384,16 +395,16 @@ export class WorldMapFacade {
   }
 
   public toggleLocale(): void {
-    const nextLocale = this.localeCoordinator.toggleLocale();
-    this.mapCoordinator.setLocale(nextLocale);
-    if (this.countryIntel.countryCode) {
+    const nextLocale = this.coordinators.localeCoordinator.toggleLocale();
+    this.coordinators.mapCoordinator.setLocale(nextLocale);
+    if (this.state.countryIntel.countryCode) {
       void this.fetchCountryIntel(
-        this.countryIntel.countryCode,
-        this.countryIntel.topic,
+        this.state.countryIntel.countryCode,
+        this.state.countryIntel.topic,
         {
-          timeWindow: this.countryIntel.timeWindow,
-          placeName: this.countryIntel.requestedPlaceName,
-          preferPlaceNews: this.countryIntel.newsScope === "place",
+          timeWindow: this.state.countryIntel.timeWindow,
+          placeName: this.state.countryIntel.requestedPlaceName,
+          preferPlaceNews: this.state.countryIntel.newsScope === "place",
         },
       );
     }
@@ -404,74 +415,47 @@ export class WorldMapFacade {
     key: TranslationKey,
     params?: Readonly<Record<string, string | number>>,
   ): string {
-    return this.localeCoordinator.translate(key, params);
+    return this.coordinators.localeCoordinator.translate(key, params);
   }
 
   public getCountryDisplayName(code: string): string {
-    return this.countryHubRegistry.getCountryDisplayName(
+    return this.coordinators.countryHubRegistry.getCountryDisplayName(
       code,
-      this.localeCoordinator.getLocale(),
+      this.coordinators.localeCoordinator.getLocale(),
     );
   }
 
   public searchWorldCountries(query: string): readonly CountryCatalogEntry[] {
-    return this.countryHubRegistry.searchWorldCountries(query);
+    return this.coordinators.countryHubRegistry.searchWorldCountries(query);
   }
 
+  // ---- Snapshot Export & Full Backup ----
+
   public getDefaultShareableWorkspaceIds(): string[] {
-    return this.snapshotExportCoordinator.getDefaultSelectedWorkspaceIds(
-      this.workspaceManager.getWorkspaces(),
-    );
+    return this.placeWorkspace.getDefaultShareableWorkspaceIds();
   }
 
   public async previewReadOnlySnapshot(
     options: SnapshotExportOptions,
   ): Promise<ReadOnlySnapshotBundle> {
     this.assertStudioMode("previewReadOnlySnapshot");
-    const manifest =
-      this.workspaceManager.getManifest() ??
-      (await this.workspaceManager.loadManifest());
-    return this.snapshotExportCoordinator.buildSnapshot(manifest, options);
+    return this.placeWorkspace.previewReadOnlySnapshot(options);
   }
 
   public async exportReadOnlySnapshot(
     options: SnapshotExportOptions,
   ): Promise<ExportSnapshotResult> {
     this.assertStudioMode("exportReadOnlySnapshot");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const manifest =
-        this.workspaceManager.getManifest() ??
-        (await this.workspaceManager.loadManifest());
-      return await this.snapshotExportCoordinator.exportSnapshot(
-        manifest,
-        options,
-      );
-    } catch (error) {
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.exportReadOnlySnapshot(options);
   }
 
   public async getLocalDataDirectoryPath(): Promise<string | null> {
-    if (this.isReadOnly()) {
-      return null;
-    }
-    return this.snapshotExportCoordinator.getLocalDataDirectoryPath();
+    return this.placeWorkspace.getLocalDataDirectoryPath();
   }
 
   public async exportFullBackup(): Promise<string | null> {
     this.assertStudioMode("exportFullBackup");
-    return this.snapshotExportCoordinator.exportFullBackup();
+    return this.placeWorkspace.exportFullBackup();
   }
 
   public async exportFullBackupJson(): Promise<{
@@ -480,314 +464,45 @@ export class WorldMapFacade {
     readonly jsonText: string;
   }> {
     this.assertStudioMode("exportFullBackupJson");
-    const manifest = this.workspaceManager.getManifest();
-    if (!manifest) {
-      throw new Error("Workspace manifest has not been loaded yet.");
-    }
-    return this.snapshotExportCoordinator.exportFullBackupJson(manifest);
+    return this.placeWorkspace.exportFullBackupJson();
   }
 
   public async importFullBackupJson(
     rawJsonText: string,
   ): Promise<ImportFullBackupResult> {
     this.assertStudioMode("importFullBackupJson");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const result =
-        await this.snapshotExportCoordinator.importFullBackupJson(rawJsonText);
-      const manifest = await this.workspaceManager.loadManifest();
-      const targetId = manifest.defaultWorkspaceId;
-      this.workspaceManager.setActiveWorkspaceId(targetId);
-      const activeWs = this.workspaceManager.getActiveWorkspace();
-
-      await this.placeRepository.loadAll(targetId);
-      await this.workspaceManager.loadActiveTracks(targetId);
-      await this.bookmarkCoordinator.loadBookmarks();
-      await this.worldClockCoordinator.loadClocks();
-      await this.liveWebcamCoordinator.loadWebcams();
-
-      this.overlayCache.clear();
-      this.rebuildOverlayDatasetsFromCache();
-      this.mapCoordinator.syncOverlayPlaces(this.overlayDatasets);
-
-      if (activeWs) {
-        this.mapCoordinator.setVisualMode(activeWs.defaultVisualMode);
-        this.mapCoordinator.setColorScheme(activeWs.colorScheme);
-        this.syncDefaultLensWeightForWorkspace(activeWs);
-      }
-
-      this.filterCoordinator.reset();
-      this.activeHubCode = "WORLD";
-      this.selectedPlaceId = null;
-      this.editorMode = "closed";
-      this.mapCoordinator.setSelectedPlaceId(null);
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      this.publish();
-      return result;
-    } catch (error) {
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.importFullBackupJson(rawJsonText);
   }
 
-  /**
-   * Flies smoothly to user-requested on-demand GPS coordinates, renders or
-   * updates the persistent high-contrast User Location blue dot + accuracy
-   * halo (`15m`–`300m`), and zooms in to at least street walking scale (`16`).
-   * Never called automatically or in the background; coordinates remain
-   * strictly on-device.
-   */
+  // ---- User GPS Location ----
+
   public flyToCurrentUserLocation(
     lng: number,
     lat: number,
     accuracyMeters?: number | null,
   ): void {
-    if (
-      !Number.isFinite(lng) ||
-      !Number.isFinite(lat) ||
-      lng < -180 ||
-      lng > 180 ||
-      lat < -90 ||
-      lat > 90
-    ) {
-      return;
-    }
-
-    const coordinates: Coordinates = [lng, lat];
-    this.userGpsLocation = coordinates;
-
-    const syncedLocation = this.mapCoordinator.setUserLocation?.(
-      coordinates,
-      accuracyMeters,
-    );
-    const fallbackClamped =
-      typeof accuracyMeters === "number" &&
-      Number.isFinite(accuracyMeters) &&
-      accuracyMeters > 0
-        ? Math.round(Math.min(300, Math.max(15, accuracyMeters)))
-        : 35;
-    const resolvedLocation: UserLocationState = syncedLocation ?? {
-      coordinates,
-      accuracyMeters:
-        typeof accuracyMeters === "number" &&
-        Number.isFinite(accuracyMeters) &&
-        accuracyMeters > 0
-          ? Math.round(accuracyMeters)
-          : fallbackClamped,
-      clampedAccuracyMeters: fallbackClamped,
-      updatedAt: new Date().toISOString(),
-    };
-
-    this.userLocation = resolvedLocation;
-    this.userGpsAccuracyMeters = resolvedLocation.accuracyMeters;
-
-    if (this.inspectedLocation) {
-      this.inspectedLocation = {
-        ...this.inspectedLocation,
-        distanceFromUserKm: this.locationInspectCoordinator.computeDistanceKm(
-          this.userGpsLocation,
-          this.inspectedLocation.coordinates,
-        ),
-      };
-    }
-
-    const liveZoom = this.mapCoordinator.getCurrentZoom?.();
-    const baselineZoom =
-      typeof liveZoom === "number" && Number.isFinite(liveZoom)
-        ? liveZoom
-        : this.currentZoom;
-    const targetZoom = Math.max(16, baselineZoom);
-
-    this.mapCoordinator.flyTo({
-      center: coordinates,
-      zoom: targetZoom,
-      pitch: 35,
-      durationMs: 1100,
-    });
-    this.publish();
+    this.outingExploration.flyToCurrentUserLocation(lng, lat, accuracyMeters);
   }
 
-  /**
-   * Opens the standard reverse-geocoded location preview card at the user's
-   * active GPS marker so they can 1-tap "Explore Nearby" or "+ Add to Pocket List".
-   */
   public inspectCurrentUserLocation(coordinates?: Coordinates): void {
-    const target = coordinates ?? this.userGpsLocation;
-    if (!target) {
-      return;
-    }
-    this.inspectMapLocation(target, []);
+    this.outingExploration.inspectCurrentUserLocation(coordinates);
   }
+
+  // ---- Workspace Lifecycle, Multi-Format Import & Tracks ----
 
   public async initialize(): Promise<void> {
-    this.isLoading = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const deepLink =
-        typeof window !== "undefined" && window.location?.search
-          ? this.storyModeCoordinator.parseStoryDeepLink(window.location.search)
-          : null;
-
-      let workspaceId: string | undefined;
-      try {
-        const manifest = await this.workspaceManager.loadManifest();
-        workspaceId = manifest.defaultWorkspaceId;
-        if (
-          deepLink?.workspaceId &&
-          manifest.workspaces.some((w) => w.id === deepLink.workspaceId)
-        ) {
-          this.workspaceManager.setActiveWorkspaceId(deepLink.workspaceId);
-          workspaceId = deepLink.workspaceId;
-        }
-        const activeWorkspace = this.workspaceManager.getActiveWorkspace();
-        if (activeWorkspace) {
-          this.mapCoordinator.setVisualMode(activeWorkspace.defaultVisualMode);
-          this.mapCoordinator.setColorScheme(activeWorkspace.colorScheme);
-          this.syncDefaultLensWeightForWorkspace(activeWorkspace);
-          if (activeWorkspace.themeType === "analytics") {
-            this.isAnalyticsOpen = true;
-          }
-        }
-      } catch (manifestError) {
-        if (this.workspaceManager.getStorageAdapterName() !== "http") {
-          console.error(
-            "[WorldMapFacade] Failed to load workspace manifest:",
-            manifestError,
-          );
-          throw manifestError;
-        }
-        // In HTTP dev/unit-test harnesses that only mock legacy /api/places,
-        // fall through to placeRepository.loadAll(undefined).
-      }
-
-      await this.placeRepository.loadAll(workspaceId);
-      await this.workspaceManager.loadActiveTracks(workspaceId);
-      await this.bookmarkCoordinator.loadBookmarks();
-      await this.worldClockCoordinator.loadClocks();
-      await this.liveWebcamCoordinator.loadWebcams();
-      this.worldClockCoordinator.startTicker(() => {
-        this.publish();
-      });
-      this.mapCoordinator.syncTracks(this.workspaceManager.getActiveTracks());
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-
-      if (deepLink?.shouldEnterStory) {
-        this.enterStoryMode({
-          year: deepLink.year,
-          tag: deepLink.tag,
-          autoPlay: deepLink.autoPlay,
-        });
-      }
-    } catch (error) {
-      console.error("[WorldMapFacade] Initialization failed:", error);
-      const normalized = this.placeRepository.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-    } finally {
-      this.isLoading = false;
-      this.publish();
-    }
+    return this.placeWorkspace.initialize();
   }
 
   public async switchWorkspace(workspaceId: string): Promise<void> {
-    this.isLoading = true;
-    this.clearErrors();
-    this.selectedPlaceId = null;
-    this.lastRandomPickedPlaceId = null;
-    this.selectedTrack = null;
-    this.editorMode = "closed";
-    this.draftCoordinates = null;
-    this.deckHoverTooltip = null;
-    this.setPickCoordinateModeInternal(false);
-    this.clearSpatialToolInternal();
-    this.storyModeCoordinator.exit();
-    this.analyticsOpenBeforeStory = null;
-    this.timelineCoordinator.reset();
-    this.filterCoordinator.reset();
-    this.activeHubCode = "WORLD";
-    this.publish();
-
-    try {
-      const workspace = this.workspaceManager.setActiveWorkspaceId(workspaceId);
-      await this.placeRepository.loadAll(workspace.id);
-      await this.workspaceManager.loadActiveTracks(workspace.id);
-      this.rebuildOverlayDatasetsFromCache();
-
-      this.mapCoordinator.setSelectedPlaceId(null);
-      this.mapCoordinator.setVisualMode(workspace.defaultVisualMode);
-      this.mapCoordinator.setColorScheme(workspace.colorScheme);
-      this.mapCoordinator.syncOverlayPlaces(this.overlayDatasets);
-      this.mapCoordinator.syncTracks(this.workspaceManager.getActiveTracks());
-      this.syncDefaultLensWeightForWorkspace(workspace);
-
-      if (workspace.themeType === "analytics") {
-        this.isAnalyticsOpen = true;
-      }
-
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      this.focusCameraForWorkspace(workspace);
-    } catch (error) {
-      console.error(
-        `[WorldMapFacade] Failed to switch to workspace "${workspaceId}":`,
-        error,
-      );
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-    } finally {
-      this.isLoading = false;
-      this.publish();
-    }
+    return this.placeWorkspace.switchWorkspace(workspaceId);
   }
 
   public async createWorkspace(
     input: CreateWorkspaceInput,
   ): Promise<WorkspaceMetadata> {
     this.assertStudioMode("createWorkspace");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const created = await this.workspaceManager.createWorkspace(input);
-      await this.placeRepository.loadAll(created.id);
-      this.filterCoordinator.reset();
-      this.activeHubCode = "WORLD";
-      this.selectedPlaceId = null;
-      this.editorMode = "closed";
-      this.mapCoordinator.setSelectedPlaceId(null);
-      this.mapCoordinator.setVisualMode(created.defaultVisualMode);
-      this.mapCoordinator.setColorScheme(created.colorScheme);
-      this.syncDefaultLensWeightForWorkspace(created);
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      this.focusCameraForWorkspace(created);
-      this.publish();
-      return created;
-    } catch (error) {
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.createWorkspace(input);
   }
 
   public async renameWorkspace(
@@ -795,215 +510,29 @@ export class WorldMapFacade {
     name: BilingualText,
   ): Promise<WorkspaceMetadata> {
     this.assertStudioMode("renameWorkspace");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const updated = await this.workspaceManager.renameWorkspace(
-        workspaceId,
-        name,
-      );
-      this.publish();
-      return updated;
-    } catch (error) {
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.renameWorkspace(workspaceId, name);
   }
 
   public async deleteWorkspace(workspaceId: string): Promise<string> {
     this.assertStudioMode("deleteWorkspace");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const deletedId = await this.workspaceManager.deleteWorkspace(workspaceId);
-      this.overlayCache.delete(deletedId);
-      this.rebuildOverlayDatasetsFromCache();
-      this.mapCoordinator.syncOverlayPlaces(this.overlayDatasets);
-
-      const nextActive = this.workspaceManager.getActiveWorkspace();
-      if (nextActive) {
-        await this.placeRepository.loadAll(nextActive.id);
-        this.mapCoordinator.setVisualMode(nextActive.defaultVisualMode);
-        this.mapCoordinator.setColorScheme(nextActive.colorScheme);
-        this.syncDefaultLensWeightForWorkspace(nextActive);
-      }
-      this.filterCoordinator.reset();
-      this.activeHubCode = "WORLD";
-      this.selectedPlaceId = null;
-      this.editorMode = "closed";
-      this.mapCoordinator.setSelectedPlaceId(null);
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      this.publish();
-      return deletedId;
-    } catch (error) {
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.deleteWorkspace(workspaceId);
   }
 
-  /**
-   * Clears all places AND any GPX/KML tracks in the specified (or active) workspace,
-   * persists the empty collections atomically, and immediately extinguishes all map pins,
-   * glowing track lines, and country choropleth highlights.
-   */
   public async clearWorkspacePlaces(workspaceId?: string): Promise<void> {
     this.assertStudioMode("clearWorkspacePlaces");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const activeId = this.resolveWorkspaceIdForMutation();
-      const targetId = workspaceId ?? activeId;
-      const isClearingActive = !targetId || targetId === activeId;
-
-      await this.placeRepository.clearAll(targetId, isClearingActive);
-      await this.workspaceManager.clearWorkspaceTracks(
-        targetId,
-        isClearingActive,
-      );
-
-      if (targetId && this.overlayCache.has(targetId)) {
-        this.overlayCache.set(targetId, []);
-        this.rebuildOverlayDatasetsFromCache();
-        this.mapCoordinator.syncOverlayPlaces(this.overlayDatasets);
-      }
-
-      if (isClearingActive) {
-        this.selectedPlaceId = null;
-        this.lastRandomPickedPlaceId = null;
-        this.selectedTrack = null;
-        this.editorMode = "closed";
-        this.draftCoordinates = null;
-        this.deckHoverTooltip = null;
-        this.clearSpatialToolInternal();
-        this.storyModeCoordinator.exit();
-        this.analyticsOpenBeforeStory = null;
-        this.timelineCoordinator.reset();
-        this.filterCoordinator.reset();
-        this.activeHubCode = "WORLD";
-        this.mapCoordinator.setSelectedPlaceId(null);
-        this.mapCoordinator.syncTracks(this.workspaceManager.getActiveTracks());
-        this.syncMapAndAnalytics();
-        await this.runEngineAnalyticsNow();
-      }
-      this.publish();
-    } catch (error) {
-      console.error("[WorldMapFacade] Failed to clear workspace places:", error);
-      const normalized = this.placeRepository.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.clearWorkspacePlaces(workspaceId);
   }
 
-  /**
-   * Clears only the GPX / KML tracks in the specified (or active) workspace while
-   * keeping all saved places intact. Blocked with ReadOnlyModeError in viewer mode.
-   */
   public async clearWorkspaceTracks(workspaceId?: string): Promise<void> {
     this.assertStudioMode("clearWorkspaceTracks");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const activeId = this.resolveWorkspaceIdForMutation();
-      const targetId = workspaceId ?? activeId;
-      const isClearingActive = !targetId || targetId === activeId;
-
-      await this.workspaceManager.clearWorkspaceTracks(
-        targetId,
-        isClearingActive,
-      );
-
-      if (isClearingActive) {
-        this.selectedTrack = null;
-        this.mapCoordinator.syncTracks(this.workspaceManager.getActiveTracks());
-      }
-      this.publish();
-    } catch (error) {
-      console.error("[WorldMapFacade] Failed to clear workspace tracks:", error);
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.clearWorkspaceTracks(workspaceId);
   }
 
-  /**
-   * Converts every place in the specified (or active) workspace to "wishlist" status
-   * so unvisited countries no longer appear as visited.
-   */
   public async convertAllWorkspacePlacesToWishlist(
     workspaceId?: string,
   ): Promise<void> {
     this.assertStudioMode("convertAllWorkspacePlacesToWishlist");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const activeId = this.resolveWorkspaceIdForMutation();
-      const targetId = workspaceId ?? activeId;
-      const isUpdatingActive = !targetId || targetId === activeId;
-
-      const updated = await this.placeRepository.setAllStatus(
-        "wishlist",
-        targetId,
-        isUpdatingActive,
-      );
-
-      if (targetId && this.overlayCache.has(targetId)) {
-        this.overlayCache.set(targetId, updated.features);
-        this.rebuildOverlayDatasetsFromCache();
-        this.mapCoordinator.syncOverlayPlaces(this.overlayDatasets);
-      }
-
-      if (isUpdatingActive) {
-        this.syncMapAndAnalytics();
-        await this.runEngineAnalyticsNow();
-      }
-      this.publish();
-    } catch (error) {
-      console.error(
-        "[WorldMapFacade] Failed to convert workspace places to wishlist:",
-        error,
-      );
-      const normalized = this.placeRepository.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.convertAllWorkspacePlacesToWishlist(workspaceId);
   }
 
   public previewImportFile(
@@ -1011,7 +540,7 @@ export class WorldMapFacade {
     content: string,
     mapping?: ImportColumnMapping,
   ): ImportPreviewResult {
-    return this.workspaceManager.previewImport(fileName, content, mapping);
+    return this.placeWorkspace.previewImportFile(fileName, content, mapping);
   }
 
   public previewMultiFormatFile(
@@ -1019,17 +548,13 @@ export class WorldMapFacade {
     content: string,
     options: MultiFormatImportOptions = {},
   ): MultiFormatImportPreview {
-    return this.workspaceManager.previewMultiFormatImport(fileName, content, {
-      ...options,
-      existingPlaces:
-        options.existingPlaces ?? this.placeRepository.getAllPlaces(),
-    });
+    return this.placeWorkspace.previewMultiFormatFile(
+      fileName,
+      content,
+      options,
+    );
   }
 
-  /**
-   * Imports Google Takeout (JSON/CSV), GPX, KML, CSV, or GeoJSON files locally,
-   * persists both places and GPX/KML tracks, and smoothly frames the imported route.
-   */
   public async importMultiFormatFile(
     fileName: string,
     content: string,
@@ -1038,71 +563,13 @@ export class WorldMapFacade {
     },
   ): Promise<MultiFormatImportCommitResult> {
     this.assertStudioMode("importMultiFormatFile");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const existingPlaces = this.placeRepository.getAllPlaces();
-      const result = await this.workspaceManager.commitMultiFormatImport(
-        {
-          fileName,
-          content,
-          ...options,
-        },
-        existingPlaces,
-      );
-
-      this.overlayCache.delete(result.workspaceId);
-      const active = this.workspaceManager.getActiveWorkspace();
-      await this.placeRepository.loadAll(result.workspaceId);
-      await this.workspaceManager.loadActiveTracks(result.workspaceId);
-      this.filterCoordinator.reset();
-      this.activeHubCode = "WORLD";
-      this.selectedPlaceId = null;
-      this.selectedTrack = null;
-      this.editorMode = "closed";
-      this.mapCoordinator.setSelectedPlaceId(null);
-      this.mapCoordinator.syncTracks(this.workspaceManager.getActiveTracks());
-
-      if (result.importedTrackCount > 0) {
-        this.tracksVisible = true;
-        this.mapCoordinator.setTracksVisible(true);
-      }
-
-      if (active) {
-        this.mapCoordinator.setVisualMode(active.defaultVisualMode);
-        this.mapCoordinator.setColorScheme(active.colorScheme);
-        this.syncDefaultLensWeightForWorkspace(active);
-        if (active.themeType === "analytics" || active.metricFields.length > 0) {
-          this.isAnalyticsOpen = true;
-        }
-      }
-
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      if (active) {
-        this.focusCameraForWorkspace(active);
-      }
-      this.publish();
-      return result;
-    } catch (error) {
-      console.error("[WorldMapFacade] Multi-format import failed:", error);
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.importMultiFormatFile(
+      fileName,
+      content,
+      options,
+    );
   }
 
-  /**
-   * Low-rate, cancellable free Photon geocoding resolver for Google Takeout CSV
-   * rows lacking embedded coordinates. Enforces >= 1100ms delay between requests.
-   */
   public async resolvePendingTakeoutGeocode(
     items: readonly PendingTakeoutGeocodeItem[],
     onProgress?: (progress: TakeoutGeocodeProgress) => void,
@@ -1110,258 +577,88 @@ export class WorldMapFacade {
     rateLimitMs: number = 1100,
   ): Promise<TakeoutGeocodeBatchResult> {
     this.assertStudioMode("resolvePendingTakeoutGeocode");
-    const locale = this.localeCoordinator.getLocale();
-    const resolvedPlaces: CreatePlaceInput[] = [];
-    const unresolvedItems: PendingTakeoutGeocodeItem[] = [];
-    const total = items.length;
-    let completed = 0;
-    let failedCount = 0;
-    let cancelled = false;
-
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index]!;
-      if (signal?.aborted) {
-        cancelled = true;
-        unresolvedItems.push(...items.slice(index));
-        break;
-      }
-
-      onProgress?.({
-        completed,
-        total,
-        resolvedCount: resolvedPlaces.length,
-        failedCount,
-        currentTitle: item.title,
-        cancelled: false,
-      });
-
-      if (index > 0 && rateLimitMs > 0) {
-        const abortedDuringWait = await this.waitWithAbort(rateLimitMs, signal);
-        if (abortedDuringWait) {
-          cancelled = true;
-          unresolvedItems.push(...items.slice(index));
-          break;
-        }
-      }
-
-      try {
-        const hits = await this.geocodingCoordinator.searchPlaces(
-          item.title,
-          locale,
-          1,
-        );
-        const top = hits[0];
-        if (top) {
-          resolvedPlaces.push({
-            coordinates: [top.lng, top.lat],
-            title: item.title,
-            countryCode: top.countryCode,
-            city: top.city || "Unknown",
-            ...(top.stateOrRegion ? { stateOrRegion: top.stateOrRegion } : {}),
-            status: item.status,
-            category: "travel",
-            tags: [...item.tags],
-            markdownNote: item.note,
-            images: [],
-            attributes: {
-              importSource: "google_takeout_csv",
-              ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
-              geocodedBy: top.provider,
-            },
-            metrics: {},
-          });
-        } else {
-          failedCount += 1;
-          unresolvedItems.push(item);
-        }
-      } catch {
-        failedCount += 1;
-        unresolvedItems.push(item);
-      }
-
-      completed += 1;
-      onProgress?.({
-        completed,
-        total,
-        resolvedCount: resolvedPlaces.length,
-        failedCount,
-        currentTitle: item.title,
-        cancelled: false,
-      });
-    }
-
-    if (cancelled) {
-      onProgress?.({
-        completed,
-        total,
-        resolvedCount: resolvedPlaces.length,
-        failedCount,
-        currentTitle: "",
-        cancelled: true,
-      });
-    }
-
-    return {
-      resolvedPlaces,
-      unresolvedItems,
-      cancelled,
-    };
+    return this.placeWorkspace.resolvePendingTakeoutGeocode(
+      items,
+      onProgress,
+      signal,
+      rateLimitMs,
+    );
   }
 
   public setTracksVisible(visible: boolean): void {
-    this.tracksVisible = visible;
-    this.mapCoordinator.setTracksVisible(visible);
-    if (!visible) {
-      this.selectedTrack = null;
-    }
-    this.publish();
+    this.placeWorkspace.setTracksVisible(visible);
   }
 
   public toggleTracksVisible(): void {
-    this.setTracksVisible(!this.tracksVisible);
+    this.placeWorkspace.toggleTracksVisible();
   }
 
   public selectTrack(track: SelectedTrackInfo | null): void {
-    this.selectedTrack = track;
-    this.publish();
-  }
-
-  // ---- Stage 10B: Trip Route / Story Mode (100% client-side, Studio + Viewer) ----
-
-  public enterStoryMode(
-    options: StoryRouteBuildOptions & { readonly autoPlay?: boolean } = {},
-  ): boolean {
-    const places = this.placeRepository.getAllPlaces();
-    if (places.length < 2) {
-      return false;
-    }
-
-    if (!this.storyModeCoordinator.getState().isActive) {
-      this.analyticsOpenBeforeStory = this.isAnalyticsOpen;
-    }
-    this.clearSpatialToolInternal();
-    this.closeMapContextMenu();
-    this.selectedTrack = null;
-    this.editorMode = "closed";
-    this.selectedPlaceId = null;
-    this.mapCoordinator.setSelectedPlaceId(null);
-
-    const entered = this.storyModeCoordinator.enter(places, options);
-    if (entered) {
-      this.isAnalyticsOpen = false;
-      this.publish();
-    }
-    return entered;
-  }
-
-  public exitStoryMode(): void {
-    if (!this.storyModeCoordinator.getState().isActive) {
-      return;
-    }
-    this.storyModeCoordinator.exit();
-    this.mapCoordinator.clearStoryOverlay();
-    if (this.analyticsOpenBeforeStory !== null) {
-      this.isAnalyticsOpen = this.analyticsOpenBeforeStory;
-      this.analyticsOpenBeforeStory = null;
-    }
-    this.publish();
-  }
-
-  public storyPlay(): void {
-    this.storyModeCoordinator.play();
-  }
-
-  public storyPause(): void {
-    this.storyModeCoordinator.pause();
-  }
-
-  public storyNext(): void {
-    this.storyModeCoordinator.next();
-  }
-
-  public storyPrev(): void {
-    this.storyModeCoordinator.prev();
-  }
-
-  public storyJumpTo(index: number): void {
-    this.storyModeCoordinator.jumpTo(index);
-  }
-
-  public setStorySpeed(speed: StoryPlaybackSpeed): void {
-    this.storyModeCoordinator.setSpeed(speed);
-  }
-
-  public toggleStoryCinemaMode(enabled?: boolean): void {
-    if (typeof enabled === "boolean") {
-      this.storyModeCoordinator.setCinemaMode(enabled);
-    } else {
-      this.storyModeCoordinator.toggleCinemaMode();
-    }
-  }
-
-  public getStoryShareQueryString(): string {
-    return this.storyModeCoordinator.buildShareQueryString(
-      this.workspaceManager.getActiveWorkspaceId(),
-    );
+    this.placeWorkspace.selectTrack(track);
   }
 
   public async importDataset(
     request: ImportDatasetRequest,
   ): Promise<ImportCommitResult> {
     this.assertStudioMode("importDataset");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const result = await this.workspaceManager.commitImport(request);
-      this.overlayCache.delete(result.workspaceId);
-      const active = this.workspaceManager.getActiveWorkspace();
-      await this.placeRepository.loadAll(result.workspaceId);
-      this.filterCoordinator.reset();
-      this.activeHubCode = "WORLD";
-      this.selectedPlaceId = null;
-      this.editorMode = "closed";
-      this.mapCoordinator.setSelectedPlaceId(null);
-
-      if (active) {
-        this.mapCoordinator.setVisualMode(active.defaultVisualMode);
-        this.mapCoordinator.setColorScheme(active.colorScheme);
-        this.syncDefaultLensWeightForWorkspace(active);
-        if (active.themeType === "analytics" || active.metricFields.length > 0) {
-          this.isAnalyticsOpen = true;
-        }
-      }
-
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      if (active) {
-        this.focusCameraForWorkspace(active);
-      }
-      this.publish();
-      return result;
-    } catch (error) {
-      console.error("[WorldMapFacade] Dataset import failed:", error);
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.importDataset(request);
   }
 
+  // ---- Story Mode ----
+
+  public enterStoryMode(
+    options: StoryRouteBuildOptions & { readonly autoPlay?: boolean } = {},
+  ): boolean {
+    return this.intelOverlay.enterStoryMode(options);
+  }
+
+  public exitStoryMode(): void {
+    this.intelOverlay.exitStoryMode();
+  }
+
+  public storyPlay(): void {
+    this.intelOverlay.storyPlay();
+  }
+
+  public storyPause(): void {
+    this.intelOverlay.storyPause();
+  }
+
+  public storyNext(): void {
+    this.intelOverlay.storyNext();
+  }
+
+  public storyPrev(): void {
+    this.intelOverlay.storyPrev();
+  }
+
+  public storyJumpTo(index: number): void {
+    this.intelOverlay.storyJumpTo(index);
+  }
+
+  public setStorySpeed(speed: StoryPlaybackSpeed): void {
+    this.intelOverlay.setStorySpeed(speed);
+  }
+
+  public toggleStoryCinemaMode(enabled?: boolean): void {
+    this.intelOverlay.toggleStoryCinemaMode(enabled);
+  }
+
+  public getStoryShareQueryString(): string {
+    return this.intelOverlay.getStoryShareQueryString();
+  }
+
+  // ---- 3D Lenses, Overlays & Analytics ----
+
   public setDeckLens(mode: DeckLensMode): void {
-    this.deckHoverTooltip = null;
-    this.mapCoordinator.setDeckLens(mode);
+    this.state.deckHoverTooltip = null;
+    this.coordinators.mapCoordinator.setDeckLens(mode);
     this.publish();
   }
 
   public updateDeckLensConfig(patch: Partial<DeckLensConfig>): void {
-    const current = this.mapCoordinator.getDeckLensConfig();
-    this.mapCoordinator.setDeckLensConfig({
+    const current = this.coordinators.mapCoordinator.getDeckLensConfig();
+    this.coordinators.mapCoordinator.setDeckLensConfig({
       ...current,
       ...patch,
     });
@@ -1369,35 +666,11 @@ export class WorldMapFacade {
   }
 
   public async toggleOverlayWorkspace(workspaceId: string): Promise<void> {
-    const nextIds = this.workspaceManager.toggleOverlayWorkspaceId(workspaceId);
-    for (const id of nextIds) {
-      if (!this.overlayCache.has(id)) {
-        try {
-          const places =
-            await this.placeRepository.fetchWorkspacePlacesSnapshot(id);
-          this.overlayCache.set(id, places);
-        } catch (error) {
-          const normalized = this.placeRepository.normalizeError(error);
-          this.errorMessage = normalized.message;
-          this.publish();
-          return;
-        }
-      }
-    }
-
-    this.rebuildOverlayDatasetsFromCache();
-    this.mapCoordinator.syncOverlayPlaces(this.overlayDatasets);
-    await this.runEngineAnalyticsNow();
-    this.publish();
+    return this.placeWorkspace.toggleOverlayWorkspace(workspaceId);
   }
 
   public clearOverlayWorkspaces(): void {
-    this.workspaceManager.clearOverlayWorkspaceIds();
-    this.overlayDatasets = [];
-    this.latestOverlayComparisons = [];
-    this.mapCoordinator.syncOverlayPlaces([]);
-    void this.runEngineAnalyticsNow();
-    this.publish();
+    this.placeWorkspace.clearOverlayWorkspaces();
   }
 
   public async runSpatialQuery(
@@ -1409,63 +682,42 @@ export class WorldMapFacade {
   }
 
   public setVisualMode(mode: VisualMode): void {
-    this.mapCoordinator.setVisualMode(mode);
+    this.coordinators.mapCoordinator.setVisualMode(mode);
     this.publish();
   }
 
   public setViewportSync(enabled: boolean): void {
-    this.analyticsCoordinator.setViewportSync(enabled);
+    this.coordinators.analyticsCoordinator.setViewportSync(enabled);
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
     this.publish();
   }
 
   public setAnalyticsOpen(open: boolean): void {
-    this.isAnalyticsOpen = open;
+    this.state.isAnalyticsOpen = open;
     this.publish();
   }
 
   public toggleAnalyticsOpen(): void {
-    if (this.isAnalyticsOpen && this.rightDrawerTab === "analytics") {
-      this.isAnalyticsOpen = false;
+    if (this.state.isAnalyticsOpen && this.state.rightDrawerTab === "analytics") {
+      this.state.isAnalyticsOpen = false;
     } else {
-      this.rightDrawerTab = "analytics";
-      this.isAnalyticsOpen = true;
+      this.state.rightDrawerTab = "analytics";
+      this.state.isAnalyticsOpen = true;
     }
     this.publish();
   }
 
+  // ---- Country & Landmark Live Intel ----
+
   public setRightDrawerTab(tab: RightDrawerTab): void {
-    this.rightDrawerTab = tab;
-    this.isAnalyticsOpen = true;
-    if (
-      tab === "intel" &&
-      !this.countryIntel.countryCode &&
-      this.activeHubCode !== "WORLD"
-    ) {
-      void this.fetchCountryIntel(this.activeHubCode);
-    }
-    this.publish();
+    this.intelOverlay.setRightDrawerTab(tab);
   }
 
   public toggleCountryIntelDrawer(): void {
-    if (this.isAnalyticsOpen && this.rightDrawerTab === "intel") {
-      this.isAnalyticsOpen = false;
-      this.publish();
-      return;
-    }
-    this.rightDrawerTab = "intel";
-    this.isAnalyticsOpen = true;
-    if (!this.countryIntel.countryCode && this.activeHubCode !== "WORLD") {
-      void this.fetchCountryIntel(this.activeHubCode);
-    }
-    this.publish();
+    this.intelOverlay.toggleCountryIntelDrawer();
   }
 
-  /**
-   * Fetches Country Live Intel (representative local time + cached Google News RSS
-   * headlines) for the specified ISO-2 country code.
-   */
   public async fetchCountryIntel(
     countryCode: CountryCode,
     topic?: CountryIntelTopic,
@@ -1477,184 +729,34 @@ export class WorldMapFacade {
       readonly preferPlaceNews?: boolean;
     } = {},
   ): Promise<void> {
-    const normalized = countryCode.trim().toUpperCase();
-    if (!/^[A-Z]{2}$/.test(normalized)) {
-      return;
-    }
-
-    const activeWorkspace = this.workspaceManager.getActiveWorkspace();
-    const isSameCountry = this.countryIntel.countryCode === normalized;
-    const resolvedTopic: CountryIntelTopic =
-      topic ??
-      (isSameCountry && activeWorkspace?.themeType === "analytics"
-        ? this.countryIntel.topic
-        : "general");
-    const resolvedTimeWindow: CountryIntelTimeWindow =
-      options.timeWindow ?? this.countryIntel.timeWindow ?? "7d";
-    const locale = this.localeCoordinator.getLocale();
-    const countryName = this.getCountryDisplayName(normalized);
-
-    // Abort any in-flight RSS request so stale responses from a previous country never overwrite
-    if (this.countryIntelAbortController) {
-      this.countryIntelAbortController.abort();
-    }
-    const controller = new AbortController();
-    this.countryIntelAbortController = controller;
-    const seq = ++this.countryIntelSequence;
-
-    if (options.openDrawer) {
-      this.rightDrawerTab = "intel";
-      this.isAnalyticsOpen = true;
-    }
-
-    const request = {
-      countryCode: normalized,
-      countryName,
-      locale,
-      topic: resolvedTopic,
-      timeWindow: resolvedTimeWindow,
-      placeName: options.placeName ?? null,
-      preferPlaceNews: options.preferPlaceNews ?? Boolean(options.placeName),
-      forceRefresh: options.forceRefresh ?? false,
-      signal: controller.signal,
-    };
-
-    this.countryIntel = this.countryIntelCoordinator.createLoadingState(request);
-    this.publish();
-
-    const result = await this.countryIntelCoordinator.fetchCountryIntel(request);
-    if (seq !== this.countryIntelSequence || controller.signal.aborted) {
-      return;
-    }
-    if (this.countryIntelAbortController === controller) {
-      this.countryIntelAbortController = null;
-    }
-
-    this.countryIntel = result;
-    this.publish();
+    return this.intelOverlay.fetchCountryIntel(countryCode, topic, options);
   }
 
-  /**
-   * Switches between landmark-focused news and national headlines for the
-   * currently active country without losing the active landmark context.
-   */
   public async setCountryIntelScope(
     scope: CountryIntelNewsScope,
   ): Promise<void> {
-    if (!this.countryIntel.countryCode) {
-      return;
-    }
-    await this.fetchCountryIntel(
-      this.countryIntel.countryCode,
-      this.countryIntel.topic,
-      {
-        timeWindow: this.countryIntel.timeWindow,
-        placeName: this.countryIntel.requestedPlaceName,
-        preferPlaceNews: scope === "place",
-      },
-    );
-  }
-
-  /**
-   * Resolves a location's canonical ISO-2 country code (ISO code -> address text
-   * with 臺灣/台灣/Taiwan normalization -> coordinate box fallback) and syncs
-   * Country Live Intel using the Place-First -> Country Fallback pipeline.
-   */
-  private syncCountryIntelForLocation(params: {
-    readonly countryCode?: string | null;
-    readonly address?: string | null;
-    readonly countryName?: string | null;
-    readonly coordinates?: Coordinates | null;
-    readonly placeName?: string | null;
-  }): void {
-    const resolvedCode =
-      this.countryIntelCoordinator.resolveLocationCountryCode({
-        countryCode: params.countryCode,
-        address: params.address,
-        countryName: params.countryName,
-        coordinates: params.coordinates,
-      });
-    if (!resolvedCode) {
-      return;
-    }
-    void this.fetchCountryIntel(resolvedCode, undefined, {
-      placeName: params.placeName ?? null,
-      preferPlaceNews: Boolean(params.placeName),
-    });
+    return this.intelOverlay.setCountryIntelScope(scope);
   }
 
   public async setCountryIntelTopic(topic: CountryIntelTopic): Promise<void> {
-    if (!this.countryIntel.countryCode) {
-      this.countryIntel = {
-        ...this.countryIntel,
-        topic,
-      };
-      this.publish();
-      return;
-    }
-    await this.fetchCountryIntel(this.countryIntel.countryCode, topic, {
-      timeWindow: this.countryIntel.timeWindow,
-      placeName: this.countryIntel.requestedPlaceName,
-      preferPlaceNews: this.countryIntel.newsScope === "place",
-    });
+    return this.intelOverlay.setCountryIntelTopic(topic);
   }
 
   public async setCountryIntelTimeWindow(
     timeWindow: CountryIntelTimeWindow,
   ): Promise<void> {
-    if (!this.countryIntel.countryCode) {
-      this.countryIntel = {
-        ...this.countryIntel,
-        timeWindow,
-      };
-      this.publish();
-      return;
-    }
-    await this.fetchCountryIntel(
-      this.countryIntel.countryCode,
-      this.countryIntel.topic,
-      {
-        timeWindow,
-        placeName: this.countryIntel.requestedPlaceName,
-        preferPlaceNews: this.countryIntel.newsScope === "place",
-      },
-    );
+    return this.intelOverlay.setCountryIntelTimeWindow(timeWindow);
   }
 
   public refreshCountryLocalTime(): void {
-    if (!this.countryIntel.countryCode) {
-      return;
-    }
-    const { timeZone, localTimeText } =
-      this.countryIntelCoordinator.formatLocalTime(
-        this.countryIntel.countryCode,
-        this.localeCoordinator.getLocale(),
-      );
-    if (
-      timeZone !== this.countryIntel.timeZone ||
-      localTimeText !== this.countryIntel.localTimeText
-    ) {
-      this.countryIntel = {
-        ...this.countryIntel,
-        timeZone,
-        localTimeText,
-      };
-      this.publish();
-    }
+    this.intelOverlay.refreshCountryLocalTime();
   }
 
   public async openExternalUrl(url: string): Promise<void> {
-    try {
-      await this.countryIntelCoordinator.openExternalUrl(url);
-    } catch (error) {
-      console.error("[WorldMapFacade] Failed to open external URL:", error);
-      this.errorMessage =
-        error instanceof Error ? error.message : "Unable to open external link.";
-      this.publish();
-    }
+    return this.intelOverlay.openExternalUrl(url);
   }
 
-  // ---- Stage 7A: Global Geocoding (Cmd+K), Camera Bookmarks & Clean PNG Capture ----
+  // ---- Global Search, Location Inspection & Nearby Radar ----
 
   public async searchGlobalPlaces(
     query: string,
@@ -1664,362 +766,58 @@ export class WorldMapFacade {
       readonly biasCenter?: Coordinates;
     } = {},
   ): Promise<readonly GeocodingResult[]> {
-    const locale = this.localeCoordinator.getLocale();
-    const limit = options.limit ?? 6;
-    const biasCenter = options.biasCenter ?? this.resolveSearchLocationBias(locale);
-    if (options.debounced) {
-      return this.geocodingCoordinator.searchPlacesDebounced(
-        query,
-        locale,
-        limit,
-        { biasCenter },
-      );
-    }
-    return this.geocodingCoordinator.searchPlaces(query, locale, limit, {
-      biasCenter,
-    });
-  }
-
-  private resolveSearchLocationBias(locale: LocaleCode): Coordinates | undefined {
-    if (this.userGpsLocation) {
-      return this.userGpsLocation;
-    }
-    const camera = this.mapCoordinator.getLiveCameraState();
-    if (Number.isFinite(camera.zoom) && camera.zoom >= 4.5) {
-      return [camera.lng, camera.lat];
-    }
-    // Gentle Taiwan center bias in Traditional Chinese locale when zoomed out to globe view
-    if (locale === "zh-TW") {
-      return [121.5645, 25.0339];
-    }
-    return undefined;
+    return this.outingExploration.searchGlobalPlaces(query, options);
   }
 
   public flyToGeocodingResult(result: GeocodingResult): void {
-    this.inspectGeocodingResult(result);
+    this.outingExploration.flyToGeocodingResult(result);
   }
 
-  /**
-   * Drops a glowing ephemeral inspection pin on the selected search result,
-   * executes Adaptive FlyTo based on feature scale (POI/district/city/country),
-   * opens the unified Location Preview Card, and loads local weather + best-effort
-   * Wikipedia summary.
-   */
   public inspectGeocodingResult(result: GeocodingResult): void {
-    this.clearErrors();
-    this.closeMapContextMenu();
-    this.setPickCoordinateModeInternal(false);
-    this.selectedPlaceId = null;
-    this.lastRandomPickedPlaceId = null;
-    this.selectedTrack = null;
-    this.editorMode = "closed";
-    this.mapCoordinator.setSelectedPlaceId(null);
-
-    const locale = this.localeCoordinator.getLocale();
-    const initial = this.locationInspectCoordinator.createFromSearchResult(
-      result,
-      this.userGpsLocation,
-    );
-    const eligibleForWiki =
-      this.locationInspectCoordinator.isTitleEligibleForWikipedia(initial);
-    this.inspectedLocation = {
-      ...initial,
-      isLoadingWiki: eligibleForWiki,
-    };
-
-    this.recordPreviousCameraBeforeJump();
-    const seq = ++this.inspectionSequence;
-    this.mapCoordinator.setInspectionPin?.({
-      coordinates: initial.coordinates,
-      label: initial.title,
-    });
-    this.mapCoordinator.flyToSearchResult?.(result);
-
-    void this.fetchWeatherForCoordinates(initial.coordinates, {
-      targetLabel: initial.title,
-      openFloating: false,
-    });
-
-    this.syncCountryIntelForLocation({
-      countryCode: result.countryCode,
-      address: result.address ?? result.subtitle,
-      coordinates: initial.coordinates,
-      placeName: initial.title,
-    });
-
-    if (eligibleForWiki) {
-      void this.resolveInspectionWikipedia(seq, initial.title, locale);
-    }
-
-    this.publish();
+    this.outingExploration.inspectGeocodingResult(result);
   }
 
-  /**
-   * Handles Tap-to-Inspect on any arbitrary building, restaurant, or street:
-   * drops an ephemeral pin immediately, smoothly focuses camera to street scale,
-   * merges MapLibre vector feature hints with reverse-geocoded house address,
-   * and fetches local weather + best-effort Wikipedia summary.
-   */
   public inspectMapLocation(
     coordinates: Coordinates,
     renderedFeatures: readonly MapRenderedFeatureHint[] = [],
   ): void {
-    if (
-      this.isPickCoordinateMode ||
-      this.spatialToolCoordinator.isActive() ||
-      this.storyModeCoordinator.getState().isActive
-    ) {
-      return;
-    }
-
-    this.clearErrors();
-    this.closeMapContextMenu();
-    this.selectedPlaceId = null;
-    this.lastRandomPickedPlaceId = null;
-    this.selectedTrack = null;
-    this.editorMode = "closed";
-    this.mapCoordinator.setSelectedPlaceId(null);
-
-    const locale = this.localeCoordinator.getLocale();
-    const initial = this.locationInspectCoordinator.createInitialFromMapTap(
-      coordinates,
-      renderedFeatures,
-      locale,
-      this.userGpsLocation,
-    );
-    this.inspectedLocation = initial;
-
-    this.recordPreviousCameraBeforeJump();
-    const seq = ++this.inspectionSequence;
-    this.mapCoordinator.setInspectionPin?.({
-      coordinates: initial.coordinates,
-      label: initial.title,
-    });
-    this.mapCoordinator.focusMapTapLocation?.(initial.coordinates);
-
-    void this.fetchWeatherForCoordinates(initial.coordinates, {
-      targetLabel: initial.title,
-      openFloating: false,
-    });
-
-    // Immediately sync Country Intel from coordinates so stale prior-country intel (e.g. BR) never lingers
-    this.syncCountryIntelForLocation({
-      coordinates: initial.coordinates,
-      placeName: initial.matchedFeatureHint
-        ? initial.title
-        : null,
-    });
-
-    this.publish();
-
-    void this.geocodingCoordinator
-      .reverseGeocode(coordinates[0], coordinates[1], locale)
-      .then((prefill) => {
-        if (seq !== this.inspectionSequence || !this.inspectedLocation) {
-          return;
-        }
-        const merged =
-          this.locationInspectCoordinator.mergeReverseGeocodingResult(
-            this.inspectedLocation,
-            prefill,
-            locale,
-          );
-        const eligibleForWiki =
-          this.locationInspectCoordinator.isTitleEligibleForWikipedia(merged);
-        this.inspectedLocation = {
-          ...merged,
-          isLoadingWiki: eligibleForWiki,
-        };
-        this.mapCoordinator.setInspectionPin?.({
-          coordinates: merged.coordinates,
-          label: merged.title,
-        });
-        this.syncCountryIntelForLocation({
-          countryCode: prefill?.countryCode ?? merged.countryCode,
-          address: prefill?.address ?? merged.address,
-          coordinates: merged.coordinates,
-          placeName: merged.title,
-        });
-        this.publish();
-
-        if (eligibleForWiki) {
-          void this.resolveInspectionWikipedia(seq, merged.title, locale);
-        }
-      })
-      .catch(() => {
-        if (seq !== this.inspectionSequence || !this.inspectedLocation) {
-          return;
-        }
-        this.inspectedLocation = {
-          ...this.inspectedLocation,
-          isResolvingDetails: false,
-          isLoadingWiki: false,
-        };
-        this.publish();
-      });
-  }
-
-  private async resolveInspectionWikipedia(
-    seq: number,
-    title: string,
-    locale: LocaleCode,
-  ): Promise<void> {
-    const summary =
-      await this.locationInspectCoordinator.fetchWikipediaSummary(title, locale);
-    if (seq !== this.inspectionSequence || !this.inspectedLocation) {
-      return;
-    }
-    this.inspectedLocation = {
-      ...this.inspectedLocation,
-      isLoadingWiki: false,
-      wikipedia: summary,
-    };
-    this.publish();
+    this.outingExploration.inspectMapLocation(coordinates, renderedFeatures);
   }
 
   public clearInspectedLocation(): void {
-    if (!this.inspectedLocation) {
-      return;
-    }
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.publish();
+    this.outingExploration.clearInspectedLocation();
   }
 
-  // ---- Nearby Discovery & Inspiration Radar (Overpass API) ----
-
   public setNearbyPanelOpen(open: boolean): void {
-    this.nearbyDiscoveryCoordinator.setOpen(open);
-    if (open) {
-      this.closeMapContextMenu();
-      this.selectedPlaceId = null;
-      this.editorMode = "closed";
-      this.mapCoordinator.setSelectedPlaceId(null);
-      if (this.inspectedLocation) {
-        this.inspectionSequence += 1;
-        this.inspectedLocation = null;
-        this.mapCoordinator.setInspectionPin?.(null);
-      }
-      // Show radar anchor circle immediately on map in idle state without auto-querying Overpass
-      if (!this.nearbyDiscoveryCoordinator.getState().anchor) {
-        const coords = this.userGpsLocation ?? this.getCurrentMapCenter();
-        const label = this.userGpsLocation
-          ? this.t("nearby.useGpsAnchor")
-          : this.t("nearby.useMapCenterAnchor");
-        this.nearbyDiscoveryCoordinator.setAnchor({
-          coordinates: coords,
-          label,
-          source: this.userGpsLocation ? "gps" : "map_center",
-        });
-      }
-    } else {
-      this.nearbyDiscoveryCoordinator.abortInFlight();
-    }
-    this.syncNearbyOverlayToMap();
-    this.publish();
+    this.outingExploration.setNearbyPanelOpen(open);
   }
 
   public toggleNearbyPanel(): void {
-    const currentlyOpen = this.nearbyDiscoveryCoordinator.getState().isOpen;
-    this.setNearbyPanelOpen(!currentlyOpen);
+    this.outingExploration.toggleNearbyPanel();
   }
 
-  /**
-   * Locks the currently inspected landmark/building as the Nearby Radar anchor
-   * and switches to the Nearby Discovery panel in idle state (zero automatic
-   * Overpass requests until the user explicitly chooses a category).
-   */
   public exploreNearbyFromInspectedLocation(): void {
-    const target = this.inspectedLocation;
-    if (!target) {
-      return;
-    }
-    const anchor: NearbyAnchor = {
-      coordinates: [...target.coordinates],
-      label: target.title,
-      source: "search",
-    };
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.selectedPlaceId = null;
-    this.editorMode = "closed";
-    this.mapCoordinator.setSelectedPlaceId(null);
-
-    this.nearbyDiscoveryCoordinator.setOpen(true);
-    this.nearbyDiscoveryCoordinator.setAnchor(anchor);
-    const state = this.nearbyDiscoveryCoordinator.getState();
-    this.mapCoordinator.focusNearbyRadar?.(
-      anchor.coordinates,
-      state.radiusMeters,
-    );
-    this.syncNearbyOverlayToMap();
-    this.publish();
+    this.outingExploration.exploreNearbyFromInspectedLocation();
   }
 
   public async setNearbyAnchor(
     anchor: NearbyAnchor,
     options: { readonly autoSearch?: boolean } = {},
   ): Promise<void> {
-    if (anchor.source === "gps") {
-      this.userGpsLocation = anchor.coordinates;
-    }
-    this.nearbyDiscoveryCoordinator.setOpen(true);
-    this.nearbyDiscoveryCoordinator.setAnchor(anchor);
-    const state = this.nearbyDiscoveryCoordinator.getState();
-    this.mapCoordinator.focusNearbyRadar?.(anchor.coordinates, state.radiusMeters);
-    this.syncNearbyOverlayToMap();
-    this.publish();
-
-    // Idle-first default: never auto-fire Overpass unless explicitly requested
-    if (options.autoSearch === true && state.intent !== null) {
-      await this.searchNearbyPlaces();
-    }
+    return this.outingExploration.setNearbyAnchor(anchor, options);
   }
 
   public async setNearbyIntent(
     intent: NearbyIntentCategory,
     options: { readonly debounce?: boolean } = {},
   ): Promise<void> {
-    // Auto-anchor to GPS or current map center if user tapped a category pill directly
-    if (!this.nearbyDiscoveryCoordinator.getState().anchor) {
-      const coords = this.userGpsLocation ?? this.getCurrentMapCenter();
-      const label = this.userGpsLocation
-        ? this.t("nearby.useGpsAnchor")
-        : this.t("nearby.useMapCenterAnchor");
-      this.nearbyDiscoveryCoordinator.setAnchor({
-        coordinates: coords,
-        label,
-        source: this.userGpsLocation ? "gps" : "map_center",
-      });
-      const nextState = this.nearbyDiscoveryCoordinator.getState();
-      this.mapCoordinator.focusNearbyRadar?.(coords, nextState.radiusMeters);
-    }
-
-    this.nearbyDiscoveryCoordinator.setIntent(intent);
-    this.syncNearbyOverlayToMap();
-    this.publish();
-    await this.searchNearbyPlaces({
-      debounce: options.debounce !== false,
-    });
+    return this.outingExploration.setNearbyIntent(intent, options);
   }
 
-  public async setNearbyRadius(radiusMeters: NearbyRadiusMeters): Promise<void> {
-    this.nearbyDiscoveryCoordinator.setRadius(radiusMeters);
-    const state = this.nearbyDiscoveryCoordinator.getState();
-    if (state.anchor) {
-      this.mapCoordinator.focusNearbyRadar?.(
-        state.anchor.coordinates,
-        radiusMeters,
-      );
-    }
-    this.syncNearbyOverlayToMap();
-    this.publish();
-    // Only re-query Overpass if user already selected a category
-    if (state.anchor && state.intent !== null && state.hasSearched) {
-      await this.searchNearbyPlaces({ debounce: true });
-    }
+  public async setNearbyRadius(
+    radiusMeters: NearbyRadiusMeters,
+  ): Promise<void> {
+    return this.outingExploration.setNearbyRadius(radiusMeters);
   }
 
   public async searchNearbyPlaces(
@@ -2028,72 +826,21 @@ export class WorldMapFacade {
       readonly debounce?: boolean;
     } = {},
   ): Promise<void> {
-    const state = this.nearbyDiscoveryCoordinator.getState();
-    if (!state.anchor || !state.intent) {
-      return;
-    }
-    const locale = this.localeCoordinator.getLocale();
-    await this.nearbyDiscoveryCoordinator.executeSearch(locale, {
-      forceRefresh: options.forceRefresh,
-      debounce: options.debounce,
-      onLoadingStart: () => {
-        this.publish();
-      },
-    });
-    this.syncNearbyOverlayToMap();
-    this.publish();
+    return this.outingExploration.searchNearbyPlaces(options);
   }
 
   public selectNearbyPoi(poiId: string): NearbyPoiItem | null {
-    const found = this.nearbyDiscoveryCoordinator.selectPoi(poiId);
-    if (!found) {
-      return null;
-    }
-    this.syncNearbyOverlayToMap();
-    const locale = this.localeCoordinator.getLocale();
-    const asGeocoding = this.nearbyDiscoveryCoordinator.toGeocodingResult(
-      found,
-      locale,
-    );
-    this.inspectGeocodingResult(asGeocoding);
-    return found;
+    return this.outingExploration.selectNearbyPoi(poiId);
   }
 
-  /**
-   * Anti-repeat random pick directly from active nearby discovery results,
-   * allowing spontaneous inspiration even when the user's personal pocket list is empty.
-   */
   public pickRandomNearbyPoi(): NearbyPoiItem | null {
-    const picked = this.nearbyDiscoveryCoordinator.pickRandomNearby();
-    if (!picked) {
-      return null;
-    }
-    this.syncNearbyOverlayToMap();
-    const locale = this.localeCoordinator.getLocale();
-    const asGeocoding = this.nearbyDiscoveryCoordinator.toGeocodingResult(
-      picked,
-      locale,
-    );
-    this.inspectGeocodingResult(asGeocoding);
-    return picked;
+    return this.outingExploration.pickRandomNearbyPoi();
   }
 
   public clearNearbyDiscovery(): void {
-    this.nearbyDiscoveryCoordinator.clear();
-    this.syncNearbyOverlayToMap();
-    this.publish();
+    this.outingExploration.clearNearbyDiscovery();
   }
 
-  private syncNearbyOverlayToMap(): void {
-    this.mapCoordinator.syncNearbyOverlay?.(
-      this.nearbyDiscoveryCoordinator.getOverlayRenderData(),
-    );
-  }
-
-  /**
-   * 1-tap conversion from the ephemeral Inspection Pin into a persisted place
-   * inside the active workspace. Blocked with ReadOnlyModeError in viewer mode.
-   */
   public async saveInspectedLocationToWorkspace(input: {
     readonly title?: string;
     readonly status: PlaceStatus;
@@ -2107,107 +854,15 @@ export class WorldMapFacade {
     readonly photoFiles?: readonly File[];
   }): Promise<PlaceFeature> {
     this.assertStudioMode("saveInspectedLocationToWorkspace");
-    const target = this.inspectedLocation;
-    if (!target) {
-      throw new Error("No inspected location is currently active.");
-    }
-
-    const title = (input.title?.trim() || target.title).trim();
-    const noteBody = (input.markdownNote ?? "").trim();
-    const addressLine = target.address ? target.address : "";
-    const combinedNote =
-      noteBody ||
-      (addressLine && addressLine !== title ? addressLine : "");
-
-    const cleanCompanions = Array.from(
-      new Set(
-        (input.companions ?? [])
-          .map((c) => c.trim())
-          .filter((c) => c.length > 0),
-      ),
-    );
-    const cleanOccasion = input.occasion?.trim() || undefined;
-    const resolvedVisitedDate =
-      input.visitedDate?.trim() ||
-      (input.status === "visited"
-        ? this.filterCoordinator.getLocalIsoDate(0)
-        : undefined);
-
-    let attachedImages: string[] = [];
-    if (input.photoFiles && input.photoFiles.length > 0) {
-      const drafts = await this.photoIngestCoordinator.ingestPhotos(
-        input.photoFiles,
-      );
-      attachedImages = drafts.map((d) => d.thumbnailRef);
-    }
-
-    const initialVisitLogs: VisitLogEntry[] =
-      input.status === "visited" &&
-      resolvedVisitedDate &&
-      (cleanCompanions.length > 0 ||
-        Boolean(cleanOccasion) ||
-        noteBody.length > 0 ||
-        input.rating !== undefined)
-        ? [
-            {
-              id: `visit-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              date: resolvedVisitedDate,
-              companions: cleanCompanions,
-              ...(cleanOccasion ? { occasion: cleanOccasion } : {}),
-              ...(input.rating !== undefined ? { rating: input.rating } : {}),
-              note: noteBody,
-            },
-          ]
-        : [];
-
-    const mergedTags = Array.from(
-      new Set([
-        ...(input.tags ?? []),
-        ...(cleanOccasion ? [cleanOccasion] : []),
-      ]),
-    );
-
-    const created = await this.createPlace({
-      title,
-      countryCode: target.countryCode || "TW",
-      city: target.city || title,
-      ...(target.stateOrRegion ? { stateOrRegion: target.stateOrRegion } : {}),
-      status: input.status,
-      category: input.category ?? target.suggestedCategory,
-      coordinates: target.coordinates,
-      tags: mergedTags,
-      companions: cleanCompanions,
-      visitLogs: initialVisitLogs,
-      ...(input.rating !== undefined ? { rating: input.rating } : {}),
-      ...(resolvedVisitedDate ? { visitedDate: resolvedVisitedDate } : {}),
-      markdownNote: combinedNote,
-      images: attachedImages,
-      attributes: addressLine ? { address: addressLine } : {},
-      metrics: {},
-    });
-
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.publish();
-    return created;
+    return this.outingExploration.saveInspectedLocationToWorkspace(input);
   }
 
-  /**
-   * Opens an already-saved place directly from the inspected location card,
-   * clearing the temporary inspection pin so the user views or appends memories.
-   */
   public openMatchedSavedPlace(placeId: string): void {
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.selectPlace(placeId);
+    this.outingExploration.openMatchedSavedPlace(placeId);
   }
 
-  /**
-   * Appends a structured visit journal entry (date, companions, occasion, rating,
-   * note, and optional local compressed photos) to an existing saved place.
-   */
+  // ---- Personal Memory Visit Logs & Place Drafts ----
+
   public async addVisitLog(
     placeId: string,
     entry: {
@@ -2220,273 +875,40 @@ export class WorldMapFacade {
     photoFiles?: readonly File[],
   ): Promise<PlaceFeature> {
     this.assertStudioMode("addVisitLog");
-    const existing = this.placeRepository.getById(placeId);
-    if (!existing) {
-      throw new Error(`Place "${placeId}" was not found.`);
-    }
-
-    const cleanCompanions = Array.from(
-      new Set(
-        (entry.companions ?? [])
-          .map((name) => name.trim())
-          .filter((name) => name.length > 0),
-      ),
-    );
-    const cleanOccasion = entry.occasion?.trim() || undefined;
-    const cleanNote = (entry.note ?? "").trim();
-
-    let nextImages = [...existing.properties.images];
-    if (photoFiles && photoFiles.length > 0) {
-      const drafts = await this.photoIngestCoordinator.ingestPhotos(photoFiles);
-      nextImages = Array.from(
-        new Set([...nextImages, ...drafts.map((d) => d.thumbnailRef)]),
-      );
-    }
-
-    const newLog: VisitLogEntry = {
-      id: `visit-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      date: entry.date.trim(),
-      companions: cleanCompanions,
-      ...(cleanOccasion ? { occasion: cleanOccasion } : {}),
-      ...(entry.rating !== undefined ? { rating: entry.rating } : {}),
-      note: cleanNote,
-    };
-
-    const nextLogs = [...(existing.properties.visitLogs ?? []), newLog].sort(
-      (a, b) => b.date.localeCompare(a.date),
-    );
-    const mergedCompanions = Array.from(
-      new Set([...(existing.properties.companions ?? []), ...cleanCompanions]),
-    );
-    const latestDate = nextLogs[0]?.date ?? entry.date.trim();
-    const resolvedVisitedDate =
-      existing.properties.visitedDate &&
-      existing.properties.visitedDate > latestDate
-        ? existing.properties.visitedDate
-        : latestDate;
-
-    return this.updatePlace(placeId, {
-      title: existing.properties.title,
-      countryCode: existing.properties.countryCode,
-      city: existing.properties.city,
-      ...(existing.properties.stateOrRegion !== undefined
-        ? { stateOrRegion: existing.properties.stateOrRegion }
-        : {}),
-      coordinates: existing.geometry.coordinates,
-      status: "visited",
-      category: existing.properties.category,
-      tags: [...existing.properties.tags],
-      companions: mergedCompanions,
-      visitLogs: nextLogs,
-      ...(existing.properties.rating !== undefined
-        ? { rating: existing.properties.rating }
-        : entry.rating !== undefined
-          ? { rating: entry.rating }
-          : {}),
-      visitedDate: resolvedVisitedDate,
-      ...(existing.properties.tripDay !== undefined
-        ? { tripDay: existing.properties.tripDay }
-        : {}),
-      ...(existing.properties.tripOrder !== undefined
-        ? { tripOrder: existing.properties.tripOrder }
-        : {}),
-      markdownNote: existing.properties.markdownNote,
-      images: nextImages,
-      attributes: { ...existing.properties.attributes },
-      metrics: { ...existing.properties.metrics },
-    });
+    return this.placeWorkspace.addVisitLog(placeId, entry, photoFiles);
   }
 
-  /**
-   * Removes a single visit log entry from an existing saved place.
-   */
   public async removeVisitLog(
     placeId: string,
     logId: string,
   ): Promise<PlaceFeature> {
     this.assertStudioMode("removeVisitLog");
-    const existing = this.placeRepository.getById(placeId);
-    if (!existing) {
-      throw new Error(`Place "${placeId}" was not found.`);
-    }
-
-    const nextLogs = (existing.properties.visitLogs ?? []).filter(
-      (log) => log.id !== logId,
-    );
-    const latestRemainingDate = [...nextLogs]
-      .sort((a, b) => b.date.localeCompare(a.date))[0]?.date;
-    const resolvedVisitedDate =
-      latestRemainingDate ?? existing.properties.visitedDate;
-
-    return this.updatePlace(placeId, {
-      title: existing.properties.title,
-      countryCode: existing.properties.countryCode,
-      city: existing.properties.city,
-      ...(existing.properties.stateOrRegion !== undefined
-        ? { stateOrRegion: existing.properties.stateOrRegion }
-        : {}),
-      coordinates: existing.geometry.coordinates,
-      status: existing.properties.status,
-      category: existing.properties.category,
-      tags: [...existing.properties.tags],
-      companions: [...(existing.properties.companions ?? [])],
-      visitLogs: nextLogs,
-      ...(existing.properties.rating !== undefined
-        ? { rating: existing.properties.rating }
-        : {}),
-      ...(resolvedVisitedDate !== undefined
-        ? { visitedDate: resolvedVisitedDate }
-        : {}),
-      ...(existing.properties.tripDay !== undefined
-        ? { tripDay: existing.properties.tripDay }
-        : {}),
-      ...(existing.properties.tripOrder !== undefined
-        ? { tripOrder: existing.properties.tripOrder }
-        : {}),
-      markdownNote: existing.properties.markdownNote,
-      images: [...existing.properties.images],
-      attributes: { ...existing.properties.attributes },
-      metrics: { ...existing.properties.metrics },
-    });
+    return this.placeWorkspace.removeVisitLog(placeId, logId);
   }
 
-  /**
-   * Detaches a single local memory photo reference from an existing saved place.
-   */
   public async removePhotoFromPlace(
     placeId: string,
     mediaRef: string,
   ): Promise<PlaceFeature> {
     this.assertStudioMode("removePhotoFromPlace");
-    const existing = this.placeRepository.getById(placeId);
-    if (!existing) {
-      throw new Error(`Place "${placeId}" was not found.`);
-    }
-
-    const nextImages = existing.properties.images.filter(
-      (ref) => ref !== mediaRef,
-    );
-
-    return this.updatePlace(placeId, {
-      title: existing.properties.title,
-      countryCode: existing.properties.countryCode,
-      city: existing.properties.city,
-      ...(existing.properties.stateOrRegion !== undefined
-        ? { stateOrRegion: existing.properties.stateOrRegion }
-        : {}),
-      coordinates: existing.geometry.coordinates,
-      status: existing.properties.status,
-      category: existing.properties.category,
-      tags: [...existing.properties.tags],
-      companions: [...(existing.properties.companions ?? [])],
-      visitLogs: [...(existing.properties.visitLogs ?? [])],
-      ...(existing.properties.rating !== undefined
-        ? { rating: existing.properties.rating }
-        : {}),
-      ...(existing.properties.visitedDate !== undefined
-        ? { visitedDate: existing.properties.visitedDate }
-        : {}),
-      ...(existing.properties.tripDay !== undefined
-        ? { tripDay: existing.properties.tripDay }
-        : {}),
-      ...(existing.properties.tripOrder !== undefined
-        ? { tripOrder: existing.properties.tripOrder }
-        : {}),
-      markdownNote: existing.properties.markdownNote,
-      images: nextImages,
-      attributes: { ...existing.properties.attributes },
-      metrics: { ...existing.properties.metrics },
-    });
+    return this.placeWorkspace.removePhotoFromPlace(placeId, mediaRef);
   }
 
-  /**
-   * Opens the full PlaceEditorDrawer prefilled with the currently inspected
-   * location's coordinates, title, city, and address.
-   */
   public openFullEditorFromInspectedLocation(): void {
     this.assertStudioMode("openFullEditorFromInspectedLocation");
-    const target = this.inspectedLocation;
-    if (!target) {
-      return;
-    }
-    this.clearErrors();
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.selectedPlaceId = null;
-    this.mapCoordinator.setSelectedPlaceId(null);
-    this.editorMode = "create";
-    this.draftCoordinates = [...target.coordinates];
-    this.draftLocationPrefill = {
-      title: target.title,
-      address: target.address,
-      countryCode: target.countryCode,
-      city: target.city,
-      stateOrRegion: target.stateOrRegion,
-      lng: target.coordinates[0],
-      lat: target.coordinates[1],
-    };
-    this.isReverseGeocoding = false;
-    this.setPickCoordinateModeInternal(false);
-    this.publish();
+    this.outingExploration.openFullEditorFromInspectedLocation();
   }
 
   public openCreateDraftFromGeocodingResult(result: GeocodingResult): void {
     this.assertStudioMode("openCreateDraftFromGeocodingResult");
-    this.clearErrors();
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.selectedPlaceId = null;
-    this.mapCoordinator.setSelectedPlaceId(null);
-    this.editorMode = "create";
-    this.draftCoordinates = [result.lng, result.lat];
-    this.draftLocationPrefill = {
-      title: result.title,
-      address: result.address,
-      countryCode: result.countryCode,
-      city: result.city,
-      stateOrRegion: result.stateOrRegion,
-      lng: result.lng,
-      lat: result.lat,
-    };
-    this.isReverseGeocoding = false;
-    this.setPickCoordinateModeInternal(false);
-    this.mapCoordinator.flyToSearchResult(result);
-    this.publish();
+    this.outingExploration.openCreateDraftFromGeocodingResult(result);
   }
+
+  // ---- Camera Bookmarks & Clean PNG Capture ----
 
   public async createCameraBookmark(name: string): Promise<CameraBookmark> {
     this.assertStudioMode("createCameraBookmark");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const camera = this.mapCoordinator.getLiveCameraState();
-      const created = await this.bookmarkCoordinator.createBookmark({
-        name: name.trim(),
-        lng: camera.lng,
-        lat: camera.lat,
-        zoom: camera.zoom,
-        pitch: camera.pitch,
-        bearing: camera.bearing,
-        projection: camera.projection,
-        activeLens: this.mapCoordinator.getDeckLens(),
-        workspaceId: this.workspaceManager.getActiveWorkspaceId(),
-      });
-      this.publish();
-      return created;
-    } catch (error) {
-      console.error("[WorldMapFacade] Failed to create camera bookmark:", error);
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.outingExploration.createCameraBookmark(name);
   }
 
   public async renameCameraBookmark(
@@ -2494,297 +916,109 @@ export class WorldMapFacade {
     name: string,
   ): Promise<CameraBookmark> {
     this.assertStudioMode("renameCameraBookmark");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const updated = await this.bookmarkCoordinator.renameBookmark(id, name);
-      this.publish();
-      return updated;
-    } catch (error) {
-      console.error("[WorldMapFacade] Failed to rename camera bookmark:", error);
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.outingExploration.renameCameraBookmark(id, name);
   }
 
   public async deleteCameraBookmark(id: string): Promise<string> {
     this.assertStudioMode("deleteCameraBookmark");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const deletedId = await this.bookmarkCoordinator.deleteBookmark(id);
-      this.publish();
-      return deletedId;
-    } catch (error) {
-      console.error("[WorldMapFacade] Failed to delete camera bookmark:", error);
-      const normalized = this.workspaceManager.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.outingExploration.deleteCameraBookmark(id);
   }
 
   public async applyCameraBookmark(id: string): Promise<void> {
-    const bookmark = this.bookmarkCoordinator.getById(id);
-    if (!bookmark) {
-      return;
-    }
-
-    const activeWorkspaceId = this.workspaceManager.getActiveWorkspaceId();
-    const hasTargetWorkspace = this.workspaceManager
-      .getWorkspaces()
-      .some((w) => w.id === bookmark.workspaceId);
-
-    if (hasTargetWorkspace && bookmark.workspaceId !== activeWorkspaceId) {
-      await this.switchWorkspace(bookmark.workspaceId);
-    }
-
-    this.mapCoordinator.setProjection(bookmark.projection);
-    this.mapCoordinator.setDeckLens(bookmark.activeLens);
-    this.mapCoordinator.flyTo({
-      center: [bookmark.lng, bookmark.lat],
-      zoom: bookmark.zoom,
-      pitch: bookmark.pitch,
-      bearing: bookmark.bearing,
-      durationMs: 1200,
-    });
-    this.publish();
+    return this.outingExploration.applyCameraBookmark(id);
   }
 
   public async exportCleanMapPng(
     options: CleanMapPngOptions = {},
   ): Promise<string | null> {
-    this.isExportingPng = true;
-    this.lastPngExportMessage = null;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const activeWorkspace = this.workspaceManager.getActiveWorkspace();
-      const locale = this.localeCoordinator.getLocale();
-      const workspaceTitle =
-        activeWorkspace?.name[locale] ?? this.t("app.title");
-
-      const captured = await this.mapCoordinator.captureCleanPng({
-        includeWatermark: options.includeWatermark ?? true,
-        workspaceTitle,
-        colorScheme: activeWorkspace?.colorScheme,
-        basemapMode: this.basemapStyleCoordinator.getBasemapMode(),
-        attributionText: this.composeCombinedAttribution(),
-        forceAttribution:
-          this.basemapStyleCoordinator.isSatelliteActive() ||
-          this.osintFeedCoordinator.getActiveAttributions().length > 0 ||
-          Boolean(this.waybackCoordinator.getAttributionText()) ||
-          Boolean(this.weatherCoordinator.getAttributionText()),
-      });
-
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      const slug = activeWorkspace?.id ?? "world_map";
-      const fileName = options.fileName ?? `orbis_${slug}_${stamp}.png`;
-      const savedPath = await this.snapshotExportCoordinator.savePngSnapshot(
-        fileName,
-        captured.pngBytes,
-      );
-
-      if (savedPath) {
-        this.lastPngExportMessage = this.t("capture.successToast", {
-          path: savedPath,
-        });
-      }
-      this.publish();
-      return savedPath;
-    } catch (error) {
-      console.error("[WorldMapFacade] Clean PNG snapshot export failed:", error);
-      this.errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Failed to capture clean PNG map snapshot.";
-      this.publish();
-      return null;
-    } finally {
-      this.isExportingPng = false;
-      this.publish();
-    }
+    return this.placeWorkspace.exportCleanMapPng(options);
   }
 
   public clearPngExportMessage(): void {
-    this.lastPngExportMessage = null;
-    this.publish();
+    this.placeWorkspace.clearPngExportMessage();
   }
 
-  // ---- Stage 8A: Basemap Modes, 3D Buildings & Sky-Eye Context Menu ----
+  // ---- Basemap Modes, 3D Buildings, Camera Controls & Sky-Eye Context Menu ----
 
   public setBasemapMode(mode: BasemapMode): void {
-    const nextMode = this.basemapStyleCoordinator.setBasemapMode(mode);
-    this.mapCoordinator.setBasemapMode(nextMode);
-    if (nextMode === "dark" && this.waybackCoordinator.getState().enabled) {
-      void this.waybackCoordinator.setEnabled(false);
-      this.syncWaybackToMap();
+    const nextMode =
+      this.coordinators.basemapStyleCoordinator.setBasemapMode(mode);
+    this.coordinators.mapCoordinator.setBasemapMode(nextMode);
+    if (
+      nextMode === "dark" &&
+      this.coordinators.waybackCoordinator.getState().enabled
+    ) {
+      void this.coordinators.waybackCoordinator.setEnabled(false);
+      this.intelOverlay.syncWaybackToMap();
     }
     this.publish();
   }
 
   public setBuildings3DEnabled(enabled: boolean): void {
     const nextEnabled =
-      this.basemapStyleCoordinator.setBuildings3DEnabled(enabled);
-    this.mapCoordinator.setBuildings3DEnabled(nextEnabled);
+      this.coordinators.basemapStyleCoordinator.setBuildings3DEnabled(enabled);
+    this.coordinators.mapCoordinator.setBuildings3DEnabled(nextEnabled);
     this.publish();
   }
 
   public toggleBuildings3D(): void {
     this.setBuildings3DEnabled(
-      !this.basemapStyleCoordinator.isBuildings3DEnabled(),
+      !this.coordinators.basemapStyleCoordinator.isBuildings3DEnabled(),
     );
   }
 
   public setNativePoisEnabled(enabled: boolean): void {
     const nextEnabled =
-      this.basemapStyleCoordinator.setNativePoisEnabled(enabled);
-    this.mapCoordinator.setNativePoisEnabled?.(nextEnabled);
+      this.coordinators.basemapStyleCoordinator.setNativePoisEnabled(enabled);
+    this.coordinators.mapCoordinator.setNativePoisEnabled?.(nextEnabled);
     this.publish();
   }
 
   public toggleNativePois(): void {
     this.setNativePoisEnabled(
-      !this.basemapStyleCoordinator.isNativePoisEnabled(),
+      !this.coordinators.basemapStyleCoordinator.isNativePoisEnabled(),
     );
   }
 
   public flyToBuildings3DPreview(): void {
-    if (!this.basemapStyleCoordinator.isBuildings3DEnabled()) {
-      this.basemapStyleCoordinator.setBuildings3DEnabled(true);
-      this.mapCoordinator.setBuildings3DEnabled(true);
+    if (!this.coordinators.basemapStyleCoordinator.isBuildings3DEnabled()) {
+      this.coordinators.basemapStyleCoordinator.setBuildings3DEnabled(true);
+      this.coordinators.mapCoordinator.setBuildings3DEnabled(true);
     }
-    this.mapCoordinator.flyToBuildings3DPreview();
+    this.coordinators.mapCoordinator.flyToBuildings3DPreview();
     this.publish();
   }
 
   public setCameraPitch(pitch: number): void {
-    this.mapCoordinator.setPitch(pitch);
-    this.currentPitch = Math.max(0, Math.min(85, Math.round(pitch)));
+    this.coordinators.mapCoordinator.setPitch(pitch);
+    this.state.currentPitch = Math.max(0, Math.min(85, Math.round(pitch)));
     this.publish();
   }
 
   public resetCameraNorth(): void {
-    this.mapCoordinator.resetNorth();
-    this.currentBearing = 0;
+    this.coordinators.mapCoordinator.resetNorth();
+    this.state.currentBearing = 0;
     this.publish();
   }
 
-  /**
-   * Two-stage Smart View Reset:
-   * - Stage 1: Fits all places in the active workspace (`bearing: 0, pitch: 0`),
-   *   or flies to the north-up Taiwan overview (`[120.96, 23.75], zoom: 6.8`)
-   *   when the workspace is empty.
-   * - Stage 2: When already near the overview (or pressed again shortly after),
-   *   smoothly zooms out to the full north-up 3D Globe (`zoom: 1.5`).
-   * Also clears ephemeral inspection pins and collapses the mobile bottom sheet
-   * to peek height so the overview is unobstructed.
-   */
   public smartResetView(): SmartViewResetResult {
-    this.clearErrors();
-    this.closeMapContextMenu();
-    this.setPickCoordinateModeInternal(false);
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.selectedPlaceId = null;
-    this.lastRandomPickedPlaceId = null;
-    this.selectedTrack = null;
-    this.editorMode = "closed";
-    this.mapCoordinator.setSelectedPlaceId?.(null);
-    this.nearbyDiscoveryCoordinator.setOpen(false);
-    this.mobileSheetCollapseToken += 1;
-
-    const places = this.placeRepository.getAllPlaces();
-    const result = this.mapCoordinator.smartResetView(places, {
-      userGpsLocation: this.userGpsLocation,
-    });
-    this.previousCameraState =
-      this.mapCoordinator.getPreviousCameraState?.() ?? null;
-    if (this.previousCameraState) {
-      this.armPreviousCameraDismissTimer();
-    }
-    this.currentBearing = 0;
-    this.currentPitch = 0;
-    this.publish();
-    return result;
+    return this.outingExploration.smartResetView();
   }
 
-  /**
-   * Smoothly flies back to the pre-jump camera snapshot captured before the
-   * latest map tap, search selection, random pick, or Smart View Reset.
-   */
   public restorePreviousCamera(): boolean {
-    this.clearPreviousCameraDismissTimer();
-    const restored = this.mapCoordinator.restorePreviousCameraState?.() ?? null;
-    this.previousCameraState = null;
-    if (restored) {
-      this.currentBearing = Math.round(restored.bearing);
-      this.currentPitch = Math.round(restored.pitch);
-    }
-    this.publish();
-    return restored !== null;
+    return this.outingExploration.restorePreviousCamera();
   }
 
-  /**
-   * Dismisses the "Back to previous view" pill without moving the camera.
-   */
   public dismissPreviousCameraUndo(): void {
-    this.clearPreviousCameraDismissTimer();
-    this.mapCoordinator.clearPreviousCameraState?.();
-    if (this.previousCameraState !== null) {
-      this.previousCameraState = null;
-      this.publish();
-    }
-  }
-
-  private recordPreviousCameraBeforeJump(): void {
-    const captured = this.mapCoordinator.capturePreviousCameraState?.() ?? null;
-    if (!captured) {
-      return;
-    }
-    this.previousCameraState = captured;
-    this.armPreviousCameraDismissTimer();
-  }
-
-  private armPreviousCameraDismissTimer(): void {
-    this.clearPreviousCameraDismissTimer();
-    this.previousCameraDismissTimer = setTimeout(() => {
-      this.previousCameraDismissTimer = null;
-      this.mapCoordinator.clearPreviousCameraState?.();
-      if (this.previousCameraState !== null) {
-        this.previousCameraState = null;
-        this.publish();
-      }
-    }, 12_000);
-  }
-
-  private clearPreviousCameraDismissTimer(): void {
-    if (this.previousCameraDismissTimer !== null) {
-      clearTimeout(this.previousCameraDismissTimer);
-      this.previousCameraDismissTimer = null;
-    }
+    this.outingExploration.dismissPreviousCameraUndo();
   }
 
   public zoomInCamera(): void {
-    this.mapCoordinator.zoomIn();
+    this.coordinators.mapCoordinator.zoomIn();
   }
 
   public zoomOutCamera(): void {
-    this.mapCoordinator.zoomOut();
+    this.coordinators.mapCoordinator.zoomOut();
   }
 
   public openMapContextMenu(
@@ -2792,30 +1026,11 @@ export class WorldMapFacade {
     screenX: number,
     screenY: number,
   ): void {
-    try {
-      const portals =
-        this.basemapStyleCoordinator.buildExternalPortals(coordinates);
-      this.contextMenu = {
-        coordinates,
-        screenX,
-        screenY,
-        portals,
-      };
-      this.publish();
-    } catch (error) {
-      console.warn(
-        "[WorldMapFacade] Ignored context menu for invalid coordinates:",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    this.outingExploration.openMapContextMenu(coordinates, screenX, screenY);
   }
 
   public closeMapContextMenu(): void {
-    if (!this.contextMenu) {
-      return;
-    }
-    this.contextMenu = null;
-    this.publish();
+    this.outingExploration.closeMapContextMenu();
   }
 
   public async openExternalPortal(
@@ -2823,25 +1038,13 @@ export class WorldMapFacade {
     coordinates?: Coordinates,
     placeName?: string,
   ): Promise<void> {
-    const targetCoords = coordinates ?? this.contextMenu?.coordinates;
-    if (!targetCoords) {
-      return;
-    }
-    const url = this.basemapStyleCoordinator.buildExternalPortalUrl(
+    return this.outingExploration.openExternalPortal(
       kind,
-      targetCoords,
+      coordinates,
       placeName,
     );
-    this.contextMenu = null;
-    this.publish();
-    await this.openExternalUrl(url);
   }
 
-  /**
-   * Opens zero-fee official turn-by-turn navigation or landmark reviews
-   * (Google Maps or Apple Maps) in the system browser / native Maps app.
-   * Works in studio, pwa, and viewer modes.
-   */
   public async openNavigationPortal(
     kind:
       | "google_directions"
@@ -2852,16 +1055,15 @@ export class WorldMapFacade {
     coordinates: Coordinates,
     placeName?: string,
   ): Promise<void> {
-    const url = this.basemapStyleCoordinator.buildExternalPortalUrl(
+    return this.outingExploration.openNavigationPortal(
       kind,
       coordinates,
       placeName,
     );
-    await this.openExternalUrl(url);
   }
 
   public flyToCoordinates(coordinates: Coordinates, zoom = 16): void {
-    this.mapCoordinator.flyTo({
+    this.coordinators.mapCoordinator.flyTo({
       center: coordinates,
       zoom,
       pitch: 32,
@@ -2871,114 +1073,62 @@ export class WorldMapFacade {
 
   public openCreateDraftFromContextMenu(): void {
     this.assertStudioMode("openCreateDraftFromContextMenu");
-    if (!this.contextMenu) {
-      return;
-    }
-    const coords = this.contextMenu.coordinates;
-    this.contextMenu = null;
-    this.handleCoordinatePicked(coords);
+    this.outingExploration.openCreateDraftFromContextMenu();
   }
 
-  // ---- Stage 8B: Live OSINT Overlays ----
+  // ---- OSINT, Wayback, Weather, World Clocks & Live City Webcams ----
 
   public async toggleOsintLayer(
     layerId: OsintLayerId,
     enabled: boolean,
   ): Promise<void> {
-    await this.osintFeedCoordinator.toggleLayer(layerId, enabled);
-    this.mapCoordinator.syncOsintOverlay(
-      this.osintFeedCoordinator.getRenderData(),
-    );
-    this.publish();
+    return this.intelOverlay.toggleOsintLayer(layerId, enabled);
   }
 
   public async setEarthquakeFeed(feed: EarthquakeFeedId): Promise<void> {
-    await this.osintFeedCoordinator.setEarthquakeFeed(feed);
-    this.mapCoordinator.syncOsintOverlay(
-      this.osintFeedCoordinator.getRenderData(),
-    );
-    this.publish();
+    return this.intelOverlay.setEarthquakeFeed(feed);
   }
 
   public setLiveFlightsPaused(paused: boolean): void {
-    this.osintFeedCoordinator.setFlightsPaused(paused);
-    this.publish();
+    this.intelOverlay.setLiveFlightsPaused(paused);
   }
 
   public async refreshLiveFlights(): Promise<void> {
-    await this.osintFeedCoordinator.refreshFlights();
-    this.mapCoordinator.syncOsintOverlay(
-      this.osintFeedCoordinator.getRenderData(),
-    );
-    this.publish();
+    return this.intelOverlay.refreshLiveFlights();
   }
 
   public selectOsintFeature(feature: OsintSelectedFeature | null): void {
-    this.osintFeedCoordinator.selectFeature(feature);
-    this.publish();
+    this.intelOverlay.selectOsintFeature(feature);
   }
 
   public async openLocalNewsForCoordinates(
     coordinates: Coordinates,
   ): Promise<void> {
-    const [lng, lat] = coordinates;
-    try {
-      const prefill = await this.geocodingCoordinator.reverseGeocode(
-        lng,
-        lat,
-        this.localeCoordinator.getLocale(),
-      );
-      if (prefill?.countryCode) {
-        await this.fetchCountryIntel(prefill.countryCode, undefined, {
-          openDrawer: true,
-        });
-        return;
-      }
-    } catch {
-      // Fallback gracefully if geocoding is unreachable offline.
-    }
-    this.setRightDrawerTab("intel");
+    return this.intelOverlay.openLocalNewsForCoordinates(coordinates);
   }
 
-  // ---- Stage 9: Esri Wayback Time Machine, Open-Meteo Live Weather & World Clocks ----
-
   public async setWaybackEnabled(enabled: boolean): Promise<void> {
-    if (enabled && this.basemapStyleCoordinator.getBasemapMode() === "dark") {
-      const nextMode = this.basemapStyleCoordinator.setBasemapMode("hybrid");
-      this.mapCoordinator.setBasemapMode(nextMode);
-    }
-    this.publish();
-    await this.waybackCoordinator.setEnabled(enabled);
-    this.syncWaybackToMap();
-    this.publish();
+    return this.intelOverlay.setWaybackEnabled(enabled);
   }
 
   public async toggleWayback(): Promise<void> {
-    await this.setWaybackEnabled(!this.waybackCoordinator.getState().enabled);
+    return this.intelOverlay.toggleWayback();
   }
 
   public selectWaybackRelease(releaseNum: number): void {
-    this.waybackCoordinator.selectRelease(releaseNum);
-    this.syncWaybackToMap();
-    this.publish();
+    this.intelOverlay.selectWaybackRelease(releaseNum);
   }
 
   public setWaybackListMode(mode: WaybackListMode): void {
-    this.waybackCoordinator.setListMode(mode);
-    this.syncWaybackToMap();
-    this.publish();
+    this.intelOverlay.setWaybackListMode(mode);
   }
 
   public setWaybackOpacityPct(opacityPct: number): void {
-    this.waybackCoordinator.setOpacityPct(opacityPct);
-    this.syncWaybackToMap();
-    this.publish();
+    this.intelOverlay.setWaybackOpacityPct(opacityPct);
   }
 
   public setWaybackPeekLatest(peeking: boolean): void {
-    this.waybackCoordinator.setPeekingLatest(peeking);
-    this.syncWaybackToMap();
-    this.publish();
+    this.intelOverlay.setWaybackPeekLatest(peeking);
   }
 
   public async fetchWeatherForCoordinates(
@@ -2989,172 +1139,83 @@ export class WorldMapFacade {
       readonly forceRefresh?: boolean;
     } = {},
   ): Promise<void> {
-    const fetchPromise = this.weatherCoordinator.fetchWeather(
-      coordinates,
-      options,
-    );
-    this.publish();
-    await fetchPromise;
-    this.publish();
+    return this.intelOverlay.fetchWeatherForCoordinates(coordinates, options);
   }
 
   public async inspectWeatherFromContextMenu(): Promise<void> {
-    if (!this.contextMenu) {
-      return;
-    }
-    const coords = this.contextMenu.coordinates;
-    this.contextMenu = null;
-    const label = `${coords[1].toFixed(2)}°, ${coords[0].toFixed(2)}°`;
-    await this.fetchWeatherForCoordinates(coords, {
-      targetLabel: label,
-      openFloating: true,
-    });
+    return this.intelOverlay.inspectWeatherFromContextMenu();
   }
 
   public closeWeatherFloatingCard(): void {
-    this.weatherCoordinator.closeFloating();
-    this.publish();
+    this.intelOverlay.closeWeatherFloatingCard();
   }
 
   public toggleWorldClocksOpen(): void {
-    this.worldClockCoordinator.toggleOpen();
-    this.publish();
+    this.intelOverlay.toggleWorldClocksOpen();
   }
 
   public setWorldClocksOpen(open: boolean): void {
-    this.worldClockCoordinator.setOpen(open);
-    this.publish();
+    this.intelOverlay.setWorldClocksOpen(open);
   }
 
   public focusWorldClock(clockId: string): void {
-    const clock = this.worldClockCoordinator.getById(clockId);
-    if (!clock) {
-      return;
-    }
-    const locale = this.localeCoordinator.getLocale();
-    this.mapCoordinator.flyTo({
-      center: [clock.lng, clock.lat],
-      zoom: 10.2,
-      pitch: 35,
-      durationMs: 1200,
-    });
-    void this.fetchWeatherForCoordinates([clock.lng, clock.lat], {
-      targetLabel: clock.label[locale],
-      openFloating: true,
-    });
-    this.publish();
+    this.intelOverlay.focusWorldClock(clockId);
   }
 
   public getWorldClockPresets(): readonly WorldClockItem[] {
-    return WORLD_CLOCK_HUB_PRESETS;
+    return this.intelOverlay.getWorldClockPresets();
   }
 
   public async addWorldClock(
     input: CreateWorldClockInput,
   ): Promise<WorldClockItem> {
     this.assertStudioMode("addWorldClock");
-    this.clearErrors();
-    try {
-      const created = await this.worldClockCoordinator.addClock(input);
-      this.publish();
-      return created;
-    } catch (error) {
-      this.errorMessage =
-        error instanceof Error ? error.message : "Failed to add world clock.";
-      this.publish();
-      throw error;
-    }
+    return this.intelOverlay.addWorldClock(input);
   }
 
   public async addSelectedPlaceToWorldClocks(): Promise<WorldClockItem | null> {
     this.assertStudioMode("addWorldClock");
-    const selected = this.selectedPlaceId
-      ? this.placeRepository.getById(this.selectedPlaceId)
-      : null;
-    if (!selected) {
-      return null;
-    }
-    const [lng, lat] = selected.geometry.coordinates;
-    const resolvedTimeZone =
-      this.weatherCoordinator.getState().data?.timeZone ||
-      this.countryIntelCoordinator.formatLocalTime(
-        selected.properties.countryCode,
-        this.localeCoordinator.getLocale(),
-      ).timeZone ||
-      "UTC";
-    const labelText = selected.properties.city.trim() || selected.properties.title;
-    return this.addWorldClock({
-      label: {
-        "zh-TW": labelText,
-        en: labelText,
-      },
-      timeZone: resolvedTimeZone,
-      lng,
-      lat,
-    });
+    return this.intelOverlay.addSelectedPlaceToWorldClocks();
   }
 
   public async deleteWorldClock(id: string): Promise<string> {
     this.assertStudioMode("deleteWorldClock");
-    this.clearErrors();
-    try {
-      const deletedId = await this.worldClockCoordinator.deleteClock(id);
-      this.publish();
-      return deletedId;
-    } catch (error) {
-      this.errorMessage =
-        error instanceof Error ? error.message : "Failed to delete world clock.";
-      this.publish();
-      throw error;
-    }
+    return this.intelOverlay.deleteWorldClock(id);
   }
 
-  // ---- Stage 10C: Legal Public Live City Webcams ----
-
   public setWebcamsLayerEnabled(enabled: boolean): void {
-    this.liveWebcamCoordinator.setEnabled(enabled);
+    this.intelOverlay.setWebcamsLayerEnabled(enabled);
   }
 
   public setWebcamCategoryFilter(category: WebcamCategoryFilter): void {
-    this.liveWebcamCoordinator.setCategoryFilter(category);
+    this.intelOverlay.setWebcamCategoryFilter(category);
   }
 
   public selectWebcam(id: string | null): void {
-    const selected = this.liveWebcamCoordinator.selectWebcam(id);
-    if (selected) {
-      this.mapCoordinator.flyTo({
-        center: [selected.lng, selected.lat],
-        zoom: 11.5,
-        pitch: 35,
-        durationMs: 1100,
-      });
-    }
+    this.intelOverlay.selectWebcam(id);
   }
 
   public refreshWebcamSnapshot(): void {
-    this.liveWebcamCoordinator.refreshSnapshotNow();
+    this.intelOverlay.refreshWebcamSnapshot();
   }
 
   public setWebcamSnapshotPaused(paused: boolean): void {
-    this.liveWebcamCoordinator.setSnapshotPaused(paused);
+    this.intelOverlay.setWebcamSnapshotPaused(paused);
   }
 
   public setWebcamAddModalOpen(open: boolean): void {
     if (open) {
       this.assertStudioMode("addCustomWebcam");
     }
-    this.liveWebcamCoordinator.setAddModalOpen(open);
+    this.intelOverlay.setWebcamAddModalOpen(open);
   }
 
   public formatWebcamLocalTime(webcam: LiveWebcamItem): string {
-    return this.liveWebcamCoordinator.formatWebcamLocalTime(
-      webcam,
-      this.localeCoordinator.getLocale(),
-    );
+    return this.intelOverlay.formatWebcamLocalTime(webcam);
   }
 
   public getCurrentMapCenter(): Coordinates {
-    const live = this.mapCoordinator.getLiveCameraState();
+    const live = this.coordinators.mapCoordinator.getLiveCameraState();
     return [live.lng, live.lat];
   }
 
@@ -3162,24 +1223,7 @@ export class WorldMapFacade {
     input: CreateLiveWebcamInput,
   ): Promise<LiveWebcamItem> {
     this.assertStudioMode("addCustomWebcam");
-    this.clearErrors();
-    try {
-      const created = await this.liveWebcamCoordinator.addCustomWebcam(input);
-      this.mapCoordinator.flyTo({
-        center: [created.lng, created.lat],
-        zoom: 11.5,
-        pitch: 35,
-        durationMs: 1100,
-      });
-      return created;
-    } catch (error) {
-      this.errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Failed to add custom public webcam.";
-      this.publish();
-      throw error;
-    }
+    return this.intelOverlay.addCustomWebcam(input);
   }
 
   public async updateWebcam(
@@ -3187,202 +1231,82 @@ export class WorldMapFacade {
     patch: UpdateLiveWebcamInput,
   ): Promise<LiveWebcamItem> {
     this.assertStudioMode("updateWebcam");
-    this.clearErrors();
-    try {
-      return await this.liveWebcamCoordinator.updateWebcam(id, patch);
-    } catch (error) {
-      this.errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Failed to update public webcam.";
-      this.publish();
-      throw error;
-    }
+    return this.intelOverlay.updateWebcam(id, patch);
   }
 
   public async deleteCustomWebcam(id: string): Promise<string> {
     this.assertStudioMode("deleteCustomWebcam");
-    this.clearErrors();
-    try {
-      return await this.liveWebcamCoordinator.deleteCustomWebcam(id);
-    } catch (error) {
-      this.errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Failed to delete custom public webcam.";
-      this.publish();
-      throw error;
-    }
+    return this.intelOverlay.deleteCustomWebcam(id);
   }
 
-  // ---- Stage 7B: Spatial Radius Buffer, Distance Ruler, Timeline & Photo EXIF ----
+  // ---- Spatial Tools, Timeline & Photo EXIF ----
 
   public setSpatialToolMode(mode: SpatialToolMode): void {
-    if (mode !== "none") {
-      this.setPickCoordinateModeInternal(false);
-      this.pendingPhotoDraftIdForPick = null;
-    }
-    this.spatialToolCoordinator.setMode(mode);
-    this.syncSpatialOverlayToMap();
-    this.publish();
+    this.outingExploration.setSpatialToolMode(mode);
   }
 
   public setSpatialRadiusKm(km: number): void {
-    this.spatialToolCoordinator.setRadiusKm(km);
-    this.syncSpatialOverlayToMap();
-    this.publish();
-    if (
-      this.spatialToolCoordinator.getMode() === "radius_query" &&
-      this.spatialToolCoordinator.getState().radiusCenter
-    ) {
-      void this.runRadiusQueryNow();
-    }
+    this.outingExploration.setSpatialRadiusKm(km);
   }
 
   public clearSpatialTool(): void {
-    this.clearSpatialToolInternal();
-    this.publish();
+    this.outingExploration.clearSpatialTool();
   }
 
   public resetDistanceRuler(): void {
-    this.abortDistanceRulerRoadRoute();
-    this.spatialToolCoordinator.resetRuler();
-    this.syncSpatialOverlayToMap();
-    this.publish();
+    this.outingExploration.resetDistanceRuler();
   }
 
-  /**
-   * Sets either the origin ("start") or destination ("end") of the Distance Ruler
-   * from a searched landmark, saved place, or current GPS location. Automatically
-   * frames both points and fetches the real street-following OSRM route when complete.
-   */
   public setDistanceRulerEndpoint(
     which: "start" | "end",
     coordinates: Coordinates,
     label?: string | null,
   ): void {
-    const state = this.spatialToolCoordinator.setRulerEndpoint(
-      which,
-      coordinates,
-      label,
-    );
-    this.syncSpatialOverlayToMap();
-    this.publish();
-
-    if (state.ruler.start && state.ruler.end) {
-      this.mapCoordinator.fitToCoordinates?.(
-        [state.ruler.start, state.ruler.end],
-        { maxZoom: 15.5, padding: 110, durationMs: 850 },
-      );
-      void this.runDistanceRulerRoadRoute(state.ruler.start, state.ruler.end);
-    } else {
-      this.abortDistanceRulerRoadRoute();
-      this.mapCoordinator.flyTo({
-        center: coordinates,
-        zoom: 15.5,
-        pitch: 25,
-        durationMs: 750,
-      });
-    }
+    this.outingExploration.setDistanceRulerEndpoint(which, coordinates, label);
   }
 
   public swapDistanceRulerEndpoints(): void {
-    const state = this.spatialToolCoordinator.swapRulerEndpoints();
-    this.syncSpatialOverlayToMap();
-    this.publish();
-    if (state.ruler.start && state.ruler.end) {
-      void this.runDistanceRulerRoadRoute(state.ruler.start, state.ruler.end);
-    } else {
-      this.abortDistanceRulerRoadRoute();
-    }
+    this.outingExploration.swapDistanceRulerEndpoints();
   }
 
   public setTimelineOpen(open: boolean): void {
-    this.timelineCoordinator.setOpen(open);
-    if (!open) {
-      this.timelineCoordinator.reset();
-      this.syncMapAndAnalytics();
-      void this.runEngineAnalyticsNow();
-    }
-    this.publish();
+    this.intelOverlay.setTimelineOpen(open);
   }
 
   public toggleTimelineOpen(): void {
-    const nextOpen = !this.timelineCoordinator.getState().isOpen;
-    this.setTimelineOpen(nextOpen);
+    this.intelOverlay.toggleTimelineOpen();
   }
 
   public setTimelineYear(year: number | null): void {
-    this.timelineCoordinator.setCutoffYear(year);
-    this.syncMapAndAnalytics();
-    void this.runEngineAnalyticsNow();
-    this.publish();
+    this.intelOverlay.setTimelineYear(year);
   }
 
   public playTimeline(): void {
-    this.timelineCoordinator.play();
-    this.syncMapAndAnalytics();
-    void this.runEngineAnalyticsNow();
-    this.publish();
+    this.intelOverlay.playTimeline();
   }
 
   public pauseTimeline(): void {
-    this.timelineCoordinator.pause();
-    this.publish();
+    this.intelOverlay.pauseTimeline();
   }
 
   public resetTimeline(): void {
-    this.timelineCoordinator.reset();
-    this.syncMapAndAnalytics();
-    void this.runEngineAnalyticsNow();
-    this.publish();
+    this.intelOverlay.resetTimeline();
   }
 
   public setTimelineSpeed(speed: TimelineSpeed): void {
-    this.timelineCoordinator.setSpeed(speed);
-    this.publish();
+    this.intelOverlay.setTimelineSpeed(speed);
   }
 
   public async ingestDroppedPhotos(
     files: readonly File[],
   ): Promise<readonly PhotoIngestDraft[]> {
     this.assertStudioMode("ingestDroppedPhotos");
-    if (files.length === 0) {
-      return [];
-    }
-
-    this.isIngestingPhotos = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const drafts = await this.photoIngestCoordinator.ingestPhotos(files);
-      this.photoIngestDrafts = [...drafts, ...this.photoIngestDrafts];
-      this.publish();
-      return drafts;
-    } catch (error) {
-      console.error("[WorldMapFacade] Photo EXIF ingest failed:", error);
-      this.errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Failed to parse dropped photo files.";
-      this.publish();
-      throw error;
-    } finally {
-      this.isIngestingPhotos = false;
-      this.publish();
-    }
+    return this.placeWorkspace.ingestDroppedPhotos(files);
   }
 
   public startPickCoordinateForPhotoDraft(draftId: string): void {
     this.assertStudioMode("startPickCoordinateForPhotoDraft");
-    if (!this.photoIngestDrafts.some((d) => d.id === draftId)) {
-      return;
-    }
-    this.clearSpatialToolInternal();
-    this.pendingPhotoDraftIdForPick = draftId;
-    this.setPickCoordinateModeInternal(true);
-    this.publish();
+    this.placeWorkspace.startPickCoordinateForPhotoDraft(draftId);
   }
 
   public async pinIngestedPhoto(
@@ -3390,72 +1314,7 @@ export class WorldMapFacade {
     overrideCoordinates?: Coordinates,
   ): Promise<PlaceFeature> {
     this.assertStudioMode("pinIngestedPhoto");
-    const draft = this.photoIngestDrafts.find((item) => item.id === draftId);
-    if (!draft) {
-      throw new Error(`Photo ingest draft "${draftId}" was not found.`);
-    }
-
-    const coordinates = overrideCoordinates ?? draft.coordinates;
-    if (!coordinates) {
-      throw new Error(
-        `Photo "${draft.fileName}" has no GPS coordinates; please pick a point on the map.`,
-      );
-    }
-
-    const [lng, lat] = coordinates;
-    let countryCode: CountryCode =
-      this.activeHubCode !== "WORLD" ? this.activeHubCode : "TW";
-    let city = "Photo Location";
-    let stateOrRegion: string | undefined;
-
-    try {
-      const prefill = await Promise.race([
-        this.geocodingCoordinator.reverseGeocode(
-          lng,
-          lat,
-          this.localeCoordinator.getLocale(),
-        ),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
-      ]);
-      if (prefill) {
-        if (prefill.countryCode) {
-          countryCode = prefill.countryCode;
-        }
-        if (prefill.city) {
-          city = prefill.city;
-        }
-        if (prefill.stateOrRegion) {
-          stateOrRegion = prefill.stateOrRegion;
-        }
-      }
-    } catch {
-      // Offline or rate-limited reverse geocoding gracefully keeps default country/city.
-    }
-
-    const created = await this.createPlace({
-      title: draft.titleSuggestion || draft.fileName,
-      countryCode,
-      city,
-      ...(stateOrRegion ? { stateOrRegion } : {}),
-      coordinates,
-      status: "visited",
-      category: "landmark",
-      tags: ["photo"],
-      ...(draft.takenDate ? { visitedDate: draft.takenDate } : {}),
-      markdownNote: `Pinned from local photo **${draft.fileName}**.`,
-      images: [draft.thumbnailRef],
-      attributes: {},
-      metrics: {},
-    });
-
-    this.photoIngestDrafts = this.photoIngestDrafts.filter(
-      (item) => item.id !== draftId,
-    );
-    if (this.pendingPhotoDraftIdForPick === draftId) {
-      this.pendingPhotoDraftIdForPick = null;
-    }
-    this.publish();
-    return created;
+    return this.placeWorkspace.pinIngestedPhoto(draftId, overrideCoordinates);
   }
 
   public async attachIngestedPhotoToPlace(
@@ -3463,57 +1322,7 @@ export class WorldMapFacade {
     placeId: string,
   ): Promise<PlaceFeature> {
     this.assertStudioMode("attachIngestedPhotoToPlace");
-    const draft = this.photoIngestDrafts.find((item) => item.id === draftId);
-    if (!draft) {
-      throw new Error(`Photo ingest draft "${draftId}" was not found.`);
-    }
-    const existing = this.placeRepository.getById(placeId);
-    if (!existing) {
-      throw new Error(`Place "${placeId}" was not found.`);
-    }
-
-    const nextImages = existing.properties.images.includes(draft.thumbnailRef)
-      ? [...existing.properties.images]
-      : [...existing.properties.images, draft.thumbnailRef];
-
-    const updated = await this.updatePlace(placeId, {
-      title: existing.properties.title,
-      countryCode: existing.properties.countryCode,
-      city: existing.properties.city,
-      ...(existing.properties.stateOrRegion !== undefined
-        ? { stateOrRegion: existing.properties.stateOrRegion }
-        : {}),
-      coordinates: existing.geometry.coordinates,
-      status: existing.properties.status,
-      category: existing.properties.category,
-      tags: [...existing.properties.tags],
-      companions: [...(existing.properties.companions ?? [])],
-      visitLogs: [...(existing.properties.visitLogs ?? [])],
-      ...(existing.properties.rating !== undefined
-        ? { rating: existing.properties.rating }
-        : {}),
-      ...(existing.properties.visitedDate !== undefined
-        ? { visitedDate: existing.properties.visitedDate }
-        : draft.takenDate
-          ? { visitedDate: draft.takenDate }
-          : {}),
-      ...(existing.properties.tripDay !== undefined
-        ? { tripDay: existing.properties.tripDay }
-        : {}),
-      ...(existing.properties.tripOrder !== undefined
-        ? { tripOrder: existing.properties.tripOrder }
-        : {}),
-      markdownNote: existing.properties.markdownNote,
-      images: nextImages,
-      attributes: { ...existing.properties.attributes },
-      metrics: { ...existing.properties.metrics },
-    });
-
-    this.photoIngestDrafts = this.photoIngestDrafts.filter(
-      (item) => item.id !== draftId,
-    );
-    this.publish();
-    return updated;
+    return this.placeWorkspace.attachIngestedPhotoToPlace(draftId, placeId);
   }
 
   public async attachPhotoToPlace(
@@ -3521,112 +1330,48 @@ export class WorldMapFacade {
     files: readonly File[],
   ): Promise<PlaceFeature> {
     this.assertStudioMode("attachPhotoToPlace");
-    const existing = this.placeRepository.getById(placeId);
-    if (!existing) {
-      throw new Error(`Place "${placeId}" was not found.`);
-    }
-    const drafts = await this.photoIngestCoordinator.ingestPhotos(files);
-    const addedRefs = drafts.map((d) => d.thumbnailRef);
-    const firstDate = drafts.find((d) => d.takenDate)?.takenDate;
-    const nextImages = Array.from(
-      new Set([...existing.properties.images, ...addedRefs]),
-    );
-
-    return this.updatePlace(placeId, {
-      title: existing.properties.title,
-      countryCode: existing.properties.countryCode,
-      city: existing.properties.city,
-      ...(existing.properties.stateOrRegion !== undefined
-        ? { stateOrRegion: existing.properties.stateOrRegion }
-        : {}),
-      coordinates: existing.geometry.coordinates,
-      status: existing.properties.status,
-      category: existing.properties.category,
-      tags: [...existing.properties.tags],
-      companions: [...(existing.properties.companions ?? [])],
-      visitLogs: [...(existing.properties.visitLogs ?? [])],
-      ...(existing.properties.rating !== undefined
-        ? { rating: existing.properties.rating }
-        : {}),
-      ...(existing.properties.visitedDate !== undefined
-        ? { visitedDate: existing.properties.visitedDate }
-        : firstDate
-          ? { visitedDate: firstDate }
-          : {}),
-      ...(existing.properties.tripDay !== undefined
-        ? { tripDay: existing.properties.tripDay }
-        : {}),
-      ...(existing.properties.tripOrder !== undefined
-        ? { tripOrder: existing.properties.tripOrder }
-        : {}),
-      markdownNote: existing.properties.markdownNote,
-      images: nextImages,
-      attributes: { ...existing.properties.attributes },
-      metrics: { ...existing.properties.metrics },
-    });
+    return this.placeWorkspace.attachPhotoToPlace(placeId, files);
   }
 
   public dismissPhotoIngestDraft(draftId: string): void {
-    this.photoIngestDrafts = this.photoIngestDrafts.filter(
-      (item) => item.id !== draftId,
-    );
-    if (this.pendingPhotoDraftIdForPick === draftId) {
-      this.pendingPhotoDraftIdForPick = null;
-      this.setPickCoordinateModeInternal(false);
-    }
-    this.publish();
+    this.placeWorkspace.dismissPhotoIngestDraft(draftId);
   }
 
   public clearPhotoIngestDrafts(): void {
-    this.photoIngestDrafts = [];
-    if (this.pendingPhotoDraftIdForPick) {
-      this.pendingPhotoDraftIdForPick = null;
-      this.setPickCoordinateModeInternal(false);
-    }
-    this.publish();
+    this.placeWorkspace.clearPhotoIngestDrafts();
   }
 
   public async resolveMediaPreviewUrl(mediaRef: string): Promise<string> {
-    return this.photoIngestCoordinator.resolveMediaPreviewUrl(mediaRef);
+    return this.placeWorkspace.resolveMediaPreviewUrl(mediaRef);
   }
 
-  public setDimensionFilter(field: string | null, value: string | null): void {
-    if (!field || !value) {
-      this.filterCoordinator.setDimensionFilter(null);
-    } else if (field === "countryCode") {
-      const current = this.filterCoordinator.getCriteria().countryCode;
-      this.setCountryFilter(current === value ? "ALL" : value);
-      return;
-    } else {
-      this.filterCoordinator.setDimensionFilter({ field, value });
-    }
-    this.syncMapAndAnalytics();
-    void this.runEngineAnalyticsNow();
-    this.publish();
-  }
+  // ---- Map Mount, Unmount & Dispose ----
 
   public mountMap(container: HTMLElement): void {
-    this.isMapReady = false;
-    this.mapCoordinator.setLocale(this.localeCoordinator.getLocale());
-    this.mapCoordinator.mount(
+    const { coordinators, state } = this;
+    state.isMapReady = false;
+    coordinators.mapCoordinator.setLocale(
+      coordinators.localeCoordinator.getLocale(),
+    );
+    coordinators.mapCoordinator.mount(
       container,
       {
         onPlaceSelect: (placeId) => {
           this.closeMapContextMenu();
           if (
-            this.isPickCoordinateMode ||
-            this.spatialToolCoordinator.isActive()
+            state.isPickCoordinateMode ||
+            coordinators.spatialToolCoordinator.isActive()
           ) {
             return;
           }
-          this.selectedTrack = null;
+          state.selectedTrack = null;
           this.selectPlace(placeId, { flyTo: true });
         },
         onTrackSelect: (track) => {
           this.closeMapContextMenu();
           if (
-            this.isPickCoordinateMode ||
-            this.spatialToolCoordinator.isActive()
+            state.isPickCoordinateMode ||
+            coordinators.spatialToolCoordinator.isActive()
           ) {
             return;
           }
@@ -3635,8 +1380,8 @@ export class WorldMapFacade {
         onCountrySelect: (countryCode, coordinates) => {
           this.closeMapContextMenu();
           if (
-            this.isPickCoordinateMode ||
-            this.spatialToolCoordinator.isActive()
+            state.isPickCoordinateMode ||
+            coordinators.spatialToolCoordinator.isActive()
           ) {
             return;
           }
@@ -3644,14 +1389,17 @@ export class WorldMapFacade {
         },
         onCoordinatePick: (coordinates) => {
           this.closeMapContextMenu();
-          if (this.isReadOnly() || this.spatialToolCoordinator.isActive()) {
+          if (
+            this.isReadOnly() ||
+            coordinators.spatialToolCoordinator.isActive()
+          ) {
             return;
           }
-          this.handleCoordinatePicked(coordinates);
+          this.placeWorkspace.handleCoordinatePicked(coordinates);
         },
         onSpatialToolClick: (coordinates) => {
           this.closeMapContextMenu();
-          this.handleSpatialToolMapClick(coordinates);
+          this.outingExploration.handleSpatialToolMapClick(coordinates);
         },
         onMapLocationInspect: ({ coordinates, renderedFeatures }) => {
           this.inspectMapLocation(coordinates, renderedFeatures);
@@ -3662,8 +1410,8 @@ export class WorldMapFacade {
         onNearbyPoiSelect: (poiId) => {
           this.closeMapContextMenu();
           if (
-            this.isPickCoordinateMode ||
-            this.spatialToolCoordinator.isActive()
+            state.isPickCoordinateMode ||
+            coordinators.spatialToolCoordinator.isActive()
           ) {
             return;
           }
@@ -3672,8 +1420,8 @@ export class WorldMapFacade {
         onOsintFeatureSelect: (feature) => {
           this.closeMapContextMenu();
           if (
-            this.isPickCoordinateMode ||
-            this.spatialToolCoordinator.isActive()
+            state.isPickCoordinateMode ||
+            coordinators.spatialToolCoordinator.isActive()
           ) {
             return;
           }
@@ -3682,8 +1430,8 @@ export class WorldMapFacade {
         onWebcamSelect: (webcamId) => {
           this.closeMapContextMenu();
           if (
-            this.isPickCoordinateMode ||
-            this.spatialToolCoordinator.isActive()
+            state.isPickCoordinateMode ||
+            coordinators.spatialToolCoordinator.isActive()
           ) {
             return;
           }
@@ -3694,15 +1442,15 @@ export class WorldMapFacade {
         },
         onViewportBoundsChange: (bounds) => {
           this.closeMapContextMenu();
-          this.analyticsCoordinator.setViewportBounds(bounds);
-          const liveZoom = this.mapCoordinator.getCurrentZoom();
+          coordinators.analyticsCoordinator.setViewportBounds(bounds);
+          const liveZoom = coordinators.mapCoordinator.getCurrentZoom();
           const zoomChanged =
-            liveZoom !== null && Math.abs(liveZoom - this.currentZoom) >= 0.05;
+            liveZoom !== null && Math.abs(liveZoom - state.currentZoom) >= 0.05;
           if (liveZoom !== null) {
-            this.currentZoom = liveZoom;
+            state.currentZoom = liveZoom;
           }
-          this.osintFeedCoordinator.updateViewport(bounds, liveZoom);
-          if (this.analyticsCoordinator.isViewportSyncEnabled()) {
+          coordinators.osintFeedCoordinator.updateViewport(bounds, liveZoom);
+          if (coordinators.analyticsCoordinator.isViewportSyncEnabled()) {
             this.syncMapAndAnalytics();
             void this.runEngineAnalyticsNow();
             this.publish();
@@ -3713,143 +1461,118 @@ export class WorldMapFacade {
         onCameraOrientationChange: ({ zoom, pitch, bearing, centerLat }) => {
           const latChanged =
             centerLat !== undefined &&
-            Math.abs(centerLat - this.currentCenterLat) >= 0.15;
+            Math.abs(centerLat - state.currentCenterLat) >= 0.15;
           const changed =
-            Math.abs(zoom - this.currentZoom) >= 0.05 ||
-            Math.abs(pitch - this.currentPitch) >= 0.5 ||
-            Math.abs(bearing - this.currentBearing) >= 0.5 ||
+            Math.abs(zoom - state.currentZoom) >= 0.05 ||
+            Math.abs(pitch - state.currentPitch) >= 0.5 ||
+            Math.abs(bearing - state.currentBearing) >= 0.5 ||
             latChanged;
           if (changed) {
-            this.currentZoom = zoom;
-            this.currentPitch = pitch;
-            this.currentBearing = bearing;
+            state.currentZoom = zoom;
+            state.currentPitch = pitch;
+            state.currentBearing = bearing;
             if (centerLat !== undefined) {
-              this.currentCenterLat = centerLat;
+              state.currentCenterLat = centerLat;
             }
             this.publish();
           }
         },
         onDeckHover: (tooltip) => {
-          this.deckHoverTooltip = tooltip;
+          state.deckHoverTooltip = tooltip;
           this.publish();
         },
         onMapReady: () => {
-          this.isMapReady = true;
-          const initialZoom = this.mapCoordinator.getCurrentZoom();
+          state.isMapReady = true;
+          const initialZoom = coordinators.mapCoordinator.getCurrentZoom();
           if (initialZoom !== null) {
-            this.currentZoom = initialZoom;
+            state.currentZoom = initialZoom;
           }
-          this.mapCoordinator.setLocale(this.localeCoordinator.getLocale());
-          this.mapCoordinator.setNativePoisEnabled?.(
-            this.basemapStyleCoordinator.isNativePoisEnabled(),
+          coordinators.mapCoordinator.setLocale(
+            coordinators.localeCoordinator.getLocale(),
           );
-          this.mapCoordinator.syncOverlayPlaces(this.overlayDatasets);
-          this.mapCoordinator.syncTracks(this.workspaceManager.getActiveTracks());
-          this.mapCoordinator.setTracksVisible(this.tracksVisible);
+          coordinators.mapCoordinator.setNativePoisEnabled?.(
+            coordinators.basemapStyleCoordinator.isNativePoisEnabled(),
+          );
+          coordinators.mapCoordinator.syncOverlayPlaces(state.overlayDatasets);
+          coordinators.mapCoordinator.syncTracks(
+            coordinators.workspaceManager.getActiveTracks(),
+          );
+          coordinators.mapCoordinator.setTracksVisible(state.tracksVisible);
           this.syncMapAndAnalytics();
-          this.syncSpatialOverlayToMap();
-          this.syncWaybackToMap();
-          this.mapCoordinator.syncStoryOverlay(
-            this.storyModeCoordinator.getRenderData(),
+          this.outingExploration.syncSpatialOverlayToMap();
+          this.intelOverlay.syncWaybackToMap();
+          coordinators.mapCoordinator.syncStoryOverlay(
+            coordinators.storyModeCoordinator.getRenderData(),
           );
-          if (this.storyModeCoordinator.getState().isActive) {
-            const currentStop = this.storyModeCoordinator.getState().currentStop;
+          if (coordinators.storyModeCoordinator.getState().isActive) {
+            const currentStop =
+              coordinators.storyModeCoordinator.getState().currentStop;
             if (currentStop) {
-              this.mapCoordinator.flyTo(
-                this.storyModeCoordinator.computeCameraTargetForTransition(
+              coordinators.mapCoordinator.flyTo(
+                coordinators.storyModeCoordinator.computeCameraTargetForTransition(
                   null,
                   currentStop,
                 ),
               );
             }
           }
-          this.mapCoordinator.syncOsintOverlay(
-            this.osintFeedCoordinator.getRenderData(),
+          coordinators.mapCoordinator.syncOsintOverlay(
+            coordinators.osintFeedCoordinator.getRenderData(),
           );
-          this.mapCoordinator.syncWebcamsOverlay(
-            this.liveWebcamCoordinator.getOverlayRenderData(),
+          coordinators.mapCoordinator.syncWebcamsOverlay(
+            coordinators.liveWebcamCoordinator.getOverlayRenderData(),
           );
-          this.syncNearbyOverlayToMap();
-          this.syncTripOverlayToMap();
-          this.mapCoordinator.setSelectedPlaceId(this.selectedPlaceId);
-          this.mapCoordinator.setInspectionPin?.(
-            this.inspectedLocation
+          this.outingExploration.syncNearbyOverlayToMap();
+          this.outingExploration.syncTripOverlayToMap();
+          coordinators.mapCoordinator.setSelectedPlaceId(state.selectedPlaceId);
+          coordinators.mapCoordinator.setInspectionPin?.(
+            state.inspectedLocation
               ? {
-                  coordinates: this.inspectedLocation.coordinates,
-                  label: this.inspectedLocation.title,
+                  coordinates: state.inspectedLocation.coordinates,
+                  label: state.inspectedLocation.title,
                 }
               : null,
           );
           this.publish();
         },
         onMapError: (error) => {
-          this.errorMessage = error.message;
+          state.errorMessage = error.message;
           this.publish();
         },
       },
-      this.countryHubRegistry.getWorldView(),
+      coordinators.countryHubRegistry.getWorldView(),
     );
     this.syncMapAndAnalytics();
     this.publish();
   }
 
   public unmountMap(): void {
-    this.isMapReady = false;
-    this.deckHoverTooltip = null;
-    this.clearPreviousCameraDismissTimer();
-    this.mapCoordinator.unmount();
+    this.state.isMapReady = false;
+    this.state.deckHoverTooltip = null;
+    this.outingExploration.clearPreviousCameraDismissTimer();
+    this.coordinators.mapCoordinator.unmount();
   }
 
   public dispose(): void {
-    this.countryIntelAbortController?.abort();
-    this.countryIntelAbortController = null;
-    this.nearbyDiscoveryCoordinator.abortInFlight();
-    this.timelineCoordinator.dispose();
-    this.storyModeCoordinator.dispose();
-    this.osintFeedCoordinator.dispose();
-    this.worldClockCoordinator.dispose();
-    this.liveWebcamCoordinator.dispose();
+    this.state.countryIntelAbortController?.abort();
+    this.state.countryIntelAbortController = null;
+    this.outingExploration.abortDistanceRulerRoadRoute();
+    this.coordinators.nearbyDiscoveryCoordinator.abortInFlight();
+    this.coordinators.timelineCoordinator.dispose();
+    this.coordinators.storyModeCoordinator.dispose();
+    this.coordinators.osintFeedCoordinator.dispose();
+    this.coordinators.worldClockCoordinator.dispose();
+    this.coordinators.liveWebcamCoordinator.dispose();
     this.unmountMap();
-    void this.analyticsCoordinator.dispose();
+    void this.coordinators.analyticsCoordinator.dispose();
     this.listeners.clear();
   }
 
+  // ---- Place CRUD, Selection, Editor Drafts & Random Pick ----
+
   public async createPlace(input: CreatePlaceInput): Promise<PlaceFeature> {
     this.assertStudioMode("createPlace");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const workspaceId = this.resolveWorkspaceIdForMutation();
-      const created = await this.placeRepository.create(input, workspaceId);
-      this.selectedPlaceId = created.id;
-      this.editorMode = "view";
-      this.draftCoordinates = null;
-      this.setPickCoordinateModeInternal(false);
-
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      this.mapCoordinator.setSelectedPlaceId(created.id);
-      this.mapCoordinator.flyTo({
-        center: created.geometry.coordinates,
-        zoom: 11,
-        pitch: 25,
-        durationMs: 1100,
-      });
-
-      this.publish();
-      return created;
-    } catch (error) {
-      const normalized = this.placeRepository.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.createPlace(input);
   }
 
   public async updatePlace(
@@ -3857,241 +1580,52 @@ export class WorldMapFacade {
     input: UpdatePlaceInput,
   ): Promise<PlaceFeature> {
     this.assertStudioMode("updatePlace");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const workspaceId = this.resolveWorkspaceIdForMutation();
-      const updated = await this.placeRepository.update(id, input, workspaceId);
-      this.selectedPlaceId = updated.id;
-      this.editorMode = "view";
-      this.draftCoordinates = null;
-      this.setPickCoordinateModeInternal(false);
-
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      this.mapCoordinator.setSelectedPlaceId(updated.id);
-      this.mapCoordinator.flyTo({
-        center: updated.geometry.coordinates,
-        zoom: 11,
-        pitch: 25,
-        durationMs: 1000,
-      });
-
-      this.publish();
-      return updated;
-    } catch (error) {
-      const normalized = this.placeRepository.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.updatePlace(id, input);
   }
 
   public async deletePlace(id: string): Promise<string> {
     this.assertStudioMode("deletePlace");
-    this.isSaving = true;
-    this.clearErrors();
-    this.publish();
-
-    try {
-      const workspaceId = this.resolveWorkspaceIdForMutation();
-      const deletedId = await this.placeRepository.remove(id, workspaceId);
-      if (this.selectedPlaceId === deletedId) {
-        this.selectedPlaceId = null;
-        this.editorMode = "closed";
-        this.mapCoordinator.setSelectedPlaceId(null);
-      }
-
-      this.syncMapAndAnalytics();
-      await this.runEngineAnalyticsNow();
-      this.publish();
-      return deletedId;
-    } catch (error) {
-      const normalized = this.placeRepository.normalizeError(error);
-      this.errorMessage = normalized.message;
-      this.validationIssues = normalized.issues;
-      this.publish();
-      throw error;
-    } finally {
-      this.isSaving = false;
-      this.publish();
-    }
+    return this.placeWorkspace.deletePlace(id);
   }
 
   public selectPlace(
     placeId: string | null,
     options: { readonly flyTo?: boolean } = {},
   ): void {
-    this.clearErrors();
-    this.setPickCoordinateModeInternal(false);
-
-    if (placeId === null) {
-      this.selectedPlaceId = null;
-      this.lastRandomPickedPlaceId = null;
-      this.editorMode = "closed";
-      this.mapCoordinator.setSelectedPlaceId(null);
-      this.publish();
-      return;
-    }
-
-    const found = this.placeRepository.getById(placeId);
-    if (!found) {
-      return;
-    }
-
-    this.selectedPlaceId = found.id;
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.lastRandomPickedPlaceId = null;
-    this.editorMode = "view";
-    this.draftCoordinates = null;
-    this.mapCoordinator.setSelectedPlaceId(found.id);
-
-    if (options.flyTo !== false) {
-      this.mapCoordinator.flyTo({
-        center: found.geometry.coordinates,
-        zoom: 10.5,
-        pitch: 25,
-        durationMs: 1100,
-      });
-    }
-
-    void this.fetchWeatherForCoordinates(found.geometry.coordinates, {
-      targetLabel: found.properties.title,
-      openFloating: false,
-    });
-
-    this.syncCountryIntelForLocation({
-      countryCode: found.properties.countryCode,
-      address: found.properties.city,
-      coordinates: found.geometry.coordinates,
-      placeName: found.properties.title,
-    });
-
-    this.publish();
+    this.placeWorkspace.selectPlace(placeId, options);
   }
 
-  /**
-   * Randomly picks a place from the currently active candidate pool (inheriting all
-   * sidebar filters, and prioritizing the active spatial radius buffer when enabled).
-   * Pure read-only operation — available in both studio and viewer modes.
-   */
   public pickRandomPlace(): PlaceFeature | null {
-    this.clearErrors();
-    this.setPickCoordinateModeInternal(false);
-
-    const allPlaces = this.placeRepository.getAllPlaces();
-    const filtered = this.filterCoordinator.filterPlaces(allPlaces);
-    const { candidates } = this.resolveRandomPickPool(filtered);
-    const chosen = this.filterCoordinator.pickRandomPlace(candidates);
-
-    if (!chosen) {
-      return null;
-    }
-
-    this.recordPreviousCameraBeforeJump();
-    this.selectedPlaceId = chosen.id;
-    this.inspectionSequence += 1;
-    this.inspectedLocation = null;
-    this.mapCoordinator.setInspectionPin?.(null);
-    this.lastRandomPickedPlaceId = chosen.id;
-    this.editorMode = "view";
-    this.draftCoordinates = null;
-    this.mapCoordinator.setSelectedPlaceId(chosen.id);
-    this.mapCoordinator.flyTo({
-      center: chosen.geometry.coordinates,
-      zoom: 13.5,
-      pitch: 45,
-      durationMs: 1200,
-    });
-
-    void this.fetchWeatherForCoordinates(chosen.geometry.coordinates, {
-      targetLabel: chosen.properties.title,
-      openFloating: false,
-    });
-
-    this.syncCountryIntelForLocation({
-      countryCode: chosen.properties.countryCode,
-      address: chosen.properties.city,
-      coordinates: chosen.geometry.coordinates,
-      placeName: chosen.properties.title,
-    });
-
-    this.publish();
-    return chosen;
+    return this.outingExploration.pickRandomPlace();
   }
 
   public openCreateDraft(initialCoordinates?: Coordinates): void {
-    if (this.isReadOnly()) {
-      return;
-    }
-    this.clearErrors();
-    this.selectedPlaceId = null;
-    this.mapCoordinator.setSelectedPlaceId(null);
-    this.editorMode = "create";
-    this.draftCoordinates = initialCoordinates ?? null;
-    this.draftLocationPrefill = null;
-    this.isReverseGeocoding = false;
-    this.setPickCoordinateModeInternal(false);
-    this.publish();
+    this.placeWorkspace.openCreateDraft(initialCoordinates);
   }
 
   public openEditDraft(placeId: string): void {
-    if (this.isReadOnly()) {
-      return;
-    }
-    const found = this.placeRepository.getById(placeId);
-    if (!found) {
-      return;
-    }
-    this.clearErrors();
-    this.selectedPlaceId = found.id;
-    this.editorMode = "edit";
-    this.draftCoordinates = [...found.geometry.coordinates];
-    this.draftLocationPrefill = null;
-    this.isReverseGeocoding = false;
-    this.setPickCoordinateModeInternal(false);
-    this.mapCoordinator.setSelectedPlaceId(found.id);
-    this.publish();
+    this.placeWorkspace.openEditDraft(placeId);
   }
 
   public closeEditor(): void {
-    this.clearErrors();
-    this.editorMode = "closed";
-    this.selectedPlaceId = null;
-    this.lastRandomPickedPlaceId = null;
-    this.draftCoordinates = null;
-    this.draftLocationPrefill = null;
-    this.isReverseGeocoding = false;
-    this.setPickCoordinateModeInternal(false);
-    this.mapCoordinator.setSelectedPlaceId(null);
-    this.publish();
+    this.placeWorkspace.closeEditor();
   }
 
   public setPickCoordinateMode(enabled: boolean): void {
-    if (this.isReadOnly() && enabled) {
-      return;
-    }
-    this.setPickCoordinateModeInternal(enabled);
-    this.publish();
+    this.placeWorkspace.setPickCoordinateMode(enabled);
   }
 
+  // ---- Country Hubs, Projection & Filtering ----
+
   public focusCountry(countryCode: CountryCode | "WORLD"): void {
-    this.activeHubCode = countryCode;
-    this.filterCoordinator.setCountryCode(
+    this.state.activeHubCode = countryCode;
+    this.coordinators.filterCoordinator.setCountryCode(
       countryCode === "WORLD" ? "ALL" : countryCode,
     );
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
-    this.mapCoordinator.flyTo(
-      this.countryHubRegistry.getCameraTarget(countryCode),
+    this.coordinators.mapCoordinator.flyTo(
+      this.coordinators.countryHubRegistry.getCameraTarget(countryCode),
     );
     if (countryCode !== "WORLD") {
       void this.fetchCountryIntel(countryCode, undefined, {
@@ -4101,12 +1635,6 @@ export class WorldMapFacade {
     this.publish();
   }
 
-  /**
-   * Handles clicking any of the 177 countries on the macro 3D globe / map
-   * (`zoom < 6.5`): records previous camera for 1-tap undo, smoothly flies to
-   * the country's hub camera (or clicked coordinates for non-hub countries)
-   * without mutating workspace place filters, and loads country live intel.
-   */
   public handleGlobeCountryClick(
     countryCode: CountryCode,
     clickCoordinates?: Coordinates,
@@ -4116,18 +1644,18 @@ export class WorldMapFacade {
       return;
     }
 
-    this.recordPreviousCameraBeforeJump();
+    this.outingExploration.recordPreviousCameraBeforeJump();
 
-    if (this.countryHubRegistry.isHubCountry(normalized)) {
-      this.mapCoordinator.flyTo(
-        this.countryHubRegistry.getCameraTarget(normalized),
+    if (this.coordinators.countryHubRegistry.isHubCountry(normalized)) {
+      this.coordinators.mapCoordinator.flyTo(
+        this.coordinators.countryHubRegistry.getCameraTarget(normalized),
       );
     } else if (
       clickCoordinates &&
       Number.isFinite(clickCoordinates[0]) &&
       Number.isFinite(clickCoordinates[1])
     ) {
-      this.mapCoordinator.flyTo({
+      this.coordinators.mapCoordinator.flyTo({
         center: clickCoordinates,
         zoom: 5.0,
         pitch: 15,
@@ -4143,34 +1671,53 @@ export class WorldMapFacade {
   }
 
   public setProjection(mode: ProjectionMode): void {
-    this.mapCoordinator.setProjection(mode);
+    this.coordinators.mapCoordinator.setProjection(mode);
     this.publish();
   }
 
   public toggleProjection(): void {
     const next: ProjectionMode =
-      this.mapCoordinator.getProjection() === "globe" ? "mercator" : "globe";
+      this.coordinators.mapCoordinator.getProjection() === "globe"
+        ? "mercator"
+        : "globe";
     this.setProjection(next);
   }
 
+  public setDimensionFilter(field: string | null, value: string | null): void {
+    if (!field || !value) {
+      this.coordinators.filterCoordinator.setDimensionFilter(null);
+    } else if (field === "countryCode") {
+      const current = this.coordinators.filterCoordinator.getCriteria().countryCode;
+      this.setCountryFilter(current === value ? "ALL" : value);
+      return;
+    } else {
+      this.coordinators.filterCoordinator.setDimensionFilter({ field, value });
+    }
+    this.syncMapAndAnalytics();
+    void this.runEngineAnalyticsNow();
+    this.publish();
+  }
+
   public setStatusFilter(status: PlaceStatusFilter): void {
-    this.filterCoordinator.setStatus(status);
+    this.coordinators.filterCoordinator.setStatus(status);
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
     this.publish();
   }
 
   public setCountryFilter(countryCode: string | "ALL"): void {
-    this.filterCoordinator.setCountryCode(countryCode);
+    this.coordinators.filterCoordinator.setCountryCode(countryCode);
     if (countryCode === "ALL") {
-      this.activeHubCode = "WORLD";
-    } else if (this.countryHubRegistry.isHubCountry(countryCode)) {
-      this.activeHubCode = countryCode.toUpperCase();
-      this.mapCoordinator.flyTo(
-        this.countryHubRegistry.getCameraTarget(this.activeHubCode),
+      this.state.activeHubCode = "WORLD";
+    } else if (this.coordinators.countryHubRegistry.isHubCountry(countryCode)) {
+      this.state.activeHubCode = countryCode.toUpperCase();
+      this.coordinators.mapCoordinator.flyTo(
+        this.coordinators.countryHubRegistry.getCameraTarget(
+          this.state.activeHubCode,
+        ),
       );
     } else {
-      this.activeHubCode = countryCode.toUpperCase();
+      this.state.activeHubCode = countryCode.toUpperCase();
     }
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
@@ -4183,23 +1730,24 @@ export class WorldMapFacade {
   }
 
   public setCategoryFilter(category: PlaceCategoryFilter): void {
-    this.filterCoordinator.setCategory(category);
+    this.coordinators.filterCoordinator.setCategory(category);
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
     this.publish();
   }
 
   public setTagFilter(tag: string | null): void {
-    const current = this.filterCoordinator.getCriteria().tag;
-    this.filterCoordinator.setTag(current === tag ? null : tag);
+    const current = this.coordinators.filterCoordinator.getCriteria().tag;
+    this.coordinators.filterCoordinator.setTag(current === tag ? null : tag);
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
     this.publish();
   }
 
   public setCompanionFilter(companion: string | null): void {
-    const current = this.filterCoordinator.getCriteria().companion ?? null;
-    this.filterCoordinator.setCompanion(
+    const current =
+      this.coordinators.filterCoordinator.getCriteria().companion ?? null;
+    this.coordinators.filterCoordinator.setCompanion(
       current === companion ? null : companion,
     );
     this.syncMapAndAnalytics();
@@ -4208,36 +1756,59 @@ export class WorldMapFacade {
   }
 
   public getPlaceCompanions(place: PlaceFeature): string[] {
-    return this.filterCoordinator.getPlaceCompanions(place);
+    return this.coordinators.filterCoordinator.getPlaceCompanions(place);
   }
 
   public getPlaceVisitCount(place: PlaceFeature): number {
-    return this.filterCoordinator.getPlaceVisitCount(place);
+    return this.coordinators.filterCoordinator.getPlaceVisitCount(place);
   }
 
   public getSortedVisitLogs(place: PlaceFeature): VisitLogEntry[] {
-    return this.filterCoordinator.getSortedVisitLogs(place);
+    return this.coordinators.filterCoordinator.getSortedVisitLogs(place);
   }
 
   public getLocalIsoDate(daysOffset = 0): string {
-    return this.filterCoordinator.getLocalIsoDate(daysOffset);
+    return this.coordinators.filterCoordinator.getLocalIsoDate(daysOffset);
   }
 
-  // ---- Distance ETA, Nearest Transit Lookup, Saved Proximity Radar & Day-Trip Optimizer ----
+  public setSearchQuery(query: string): void {
+    this.coordinators.filterCoordinator.setSearchQuery(query);
+    this.syncMapAndAnalytics();
+    void this.runEngineAnalyticsNow();
+    this.publish();
+  }
+
+  public resetFilters(): void {
+    this.coordinators.filterCoordinator.reset();
+    this.state.activeHubCode = "WORLD";
+    this.syncMapAndAnalytics();
+    void this.runEngineAnalyticsNow();
+    this.coordinators.mapCoordinator.flyTo(
+      this.coordinators.countryHubRegistry.getWorldView(),
+    );
+    this.publish();
+  }
+
+  public clearError(): void {
+    this.clearErrors();
+    this.publish();
+  }
+
+  // ---- Travel ETA, Nearest Transit, Saved Proximity Radar & Day-Trip Optimizer ----
 
   public getTravelEstimateForKm(km: number): TravelEstimate {
-    return this.tripPlannerCoordinator.estimateTravelForKm(km);
+    return this.outingExploration.getTravelEstimateForKm(km);
   }
 
   public getTravelEstimateFromRoadKm(roadKm: number): TravelEstimate {
-    return this.tripPlannerCoordinator.estimateTravelFromRoadKm(roadKm);
+    return this.outingExploration.getTravelEstimateFromRoadKm(roadKm);
   }
 
   public getTravelEstimateBetween(
     from: Coordinates,
     to: Coordinates,
   ): TravelEstimate {
-    return this.tripPlannerCoordinator.estimateTravelBetween(from, to);
+    return this.outingExploration.getTravelEstimateBetween(from, to);
   }
 
   public async fetchRealRoadEstimate(
@@ -4245,30 +1816,17 @@ export class WorldMapFacade {
     to: Coordinates,
     travelMode: TripTravelMode = "walk",
   ): Promise<TravelEstimate | null> {
-    const result = await this.tripPlannerCoordinator.fetchTwoPointRoadRoute(
-      from,
-      to,
-      travelMode,
-    );
-    return result?.estimate ?? null;
+    return this.outingExploration.fetchRealRoadEstimate(from, to, travelMode);
   }
 
   public async lookupNearestTransitStops(
     coordinates: Coordinates,
   ): Promise<TransitLookupState> {
-    const locale = this.localeCoordinator.getLocale();
-    return this.nearbyDiscoveryCoordinator.lookupNearestTransitStops(
-      coordinates,
-      locale,
-      () => {
-        this.publish();
-      },
-    );
+    return this.outingExploration.lookupNearestTransitStops(coordinates);
   }
 
   public clearTransitLookup(): void {
-    this.nearbyDiscoveryCoordinator.clearTransitLookup();
-    this.publish();
+    this.outingExploration.clearTransitLookup();
   }
 
   public getSavedNearbyPlaces(
@@ -4276,8 +1834,7 @@ export class WorldMapFacade {
     radiusMeters: number,
     statusFilter: PlaceStatusFilter = "all",
   ): SavedNearbyPlaceItem[] {
-    return this.tripPlannerCoordinator.computeSavedNearbyPlaces(
-      this.placeRepository.getAllPlaces(),
+    return this.outingExploration.getSavedNearbyPlaces(
       anchor,
       radiusMeters,
       statusFilter,
@@ -4289,172 +1846,49 @@ export class WorldMapFacade {
     radiusMeters: number,
     statusFilter: PlaceStatusFilter = "all",
   ): PlaceFeature | null {
-    const items = this.getSavedNearbyPlaces(anchor, radiusMeters, statusFilter);
-    const inRadius = items
-      .filter((item) => item.withinRadius)
-      .map((item) => item.place);
-    const pool =
-      inRadius.length > 0 ? inRadius : items.map((item) => item.place);
-    const picked = this.filterCoordinator.pickRandomPlace(pool);
-    if (!picked) {
-      return null;
-    }
-    this.recordPreviousCameraBeforeJump();
-    this.nearbyDiscoveryCoordinator.setOpen(false);
-    this.lastRandomPickedPlaceId = picked.id;
-    this.selectPlace(picked.id);
-    return picked;
+    return this.outingExploration.pickRandomSavedNearbyPlace(
+      anchor,
+      radiusMeters,
+      statusFilter,
+    );
   }
 
   public setTripPlannerOpen(open: boolean): void {
-    this.tripPlannerCoordinator.setOpen(open);
-    if (open) {
-      this.nearbyDiscoveryCoordinator.setOpen(false);
-      this.inspectedLocation = null;
-      this.mapCoordinator.setInspectionPin?.(null);
-      this.editorMode = "closed";
-    }
-    this.syncTripOverlayToMap();
-    this.publish();
+    this.outingExploration.setTripPlannerOpen(open);
   }
 
   public toggleTripPlannerStop(placeId: string): void {
-    this.tripPlannerCoordinator.toggleStop(placeId);
-    this.syncTripOverlayToMap();
-    this.publish();
-    void this.refreshTripPlannerRoadRoute();
+    this.outingExploration.toggleTripPlannerStop(placeId);
   }
 
   public removeTripPlannerStop(placeId: string): void {
-    this.tripPlannerCoordinator.removeStop(placeId);
-    this.syncTripOverlayToMap();
-    this.publish();
-    void this.refreshTripPlannerRoadRoute();
+    this.outingExploration.removeTripPlannerStop(placeId);
   }
 
   public moveTripPlannerStop(
     placeId: string,
     direction: "up" | "down",
   ): void {
-    this.tripPlannerCoordinator.moveStop(placeId, direction);
-    this.syncTripOverlayToMap();
-    this.publish();
-    void this.refreshTripPlannerRoadRoute();
+    this.outingExploration.moveTripPlannerStop(placeId, direction);
   }
 
   public setTripPlannerTravelMode(mode: TripTravelMode): void {
-    this.tripPlannerCoordinator.setTravelMode(mode);
-    this.publish();
-    void this.refreshTripPlannerRoadRoute();
+    this.outingExploration.setTripPlannerTravelMode(mode);
   }
 
   public optimizeTripPlannerOrder(): void {
-    const allPlaces = this.placeRepository.getAllPlaces();
-    const optimized = this.tripPlannerCoordinator.optimizeOrder(allPlaces);
-    this.syncTripOverlayToMap();
-    if (optimized.length >= 2) {
-      this.mapCoordinator.fitToFeatures(optimized, {
-        maxZoom: 15.5,
-        pitch: 30,
-        durationMs: 900,
-      });
-    }
-    this.publish();
-    void this.refreshTripPlannerRoadRoute();
+    this.outingExploration.optimizeTripPlannerOrder();
   }
 
   public clearTripPlanner(): void {
-    this.tripPlannerCoordinator.clear();
-    this.syncTripOverlayToMap();
-    this.publish();
-  }
-
-  private async refreshTripPlannerRoadRoute(): Promise<void> {
-    const allPlaces = this.placeRepository.getAllPlaces();
-    await this.tripPlannerCoordinator.refreshRoadRoute(allPlaces, () => {
-      this.syncTripOverlayToMap();
-      this.publish();
-    });
+    this.outingExploration.clearTripPlanner();
   }
 
   public startStoryFromTripPlan(): boolean {
-    const allPlaces = this.placeRepository.getAllPlaces();
-    const planState: TripPlannerState =
-      this.tripPlannerCoordinator.buildState(allPlaces);
-    if (planState.stops.length < 2) {
-      return false;
-    }
-
-    const sequencedStops: PlaceFeature[] = planState.stops.map(
-      (stop, index) => ({
-        ...stop,
-        properties: {
-          ...stop.properties,
-          tripDay: 1,
-          tripOrder: index + 1,
-        },
-      }),
-    );
-
-    if (!this.storyModeCoordinator.getState().isActive) {
-      this.analyticsOpenBeforeStory = this.isAnalyticsOpen;
-    }
-    this.tripPlannerCoordinator.setOpen(false);
-    this.clearSpatialToolInternal();
-    this.closeMapContextMenu();
-    this.selectedTrack = null;
-    this.editorMode = "closed";
-    this.selectedPlaceId = null;
-    this.mapCoordinator.setSelectedPlaceId(null);
-    this.isAnalyticsOpen = false;
-
-    const entered = this.storyModeCoordinator.enter(sequencedStops, {});
-    if (entered) {
-      this.mapCoordinator.syncStoryOverlay(
-        this.storyModeCoordinator.getRenderData(),
-      );
-      const firstStop = this.storyModeCoordinator.getState().currentStop;
-      if (firstStop) {
-        this.mapCoordinator.flyTo(
-          this.storyModeCoordinator.computeCameraTargetForTransition(
-            null,
-            firstStop,
-          ),
-        );
-      }
-    }
-    this.publish();
-    return entered;
+    return this.outingExploration.startStoryFromTripPlan();
   }
 
-  private syncTripOverlayToMap(): void {
-    const allPlaces = this.placeRepository.getAllPlaces();
-    this.tripPlannerCoordinator.pruneMissingStops(allPlaces);
-    this.mapCoordinator.syncTripOverlay?.(
-      this.tripPlannerCoordinator.buildOverlayRenderData(allPlaces),
-    );
-  }
-
-  public setSearchQuery(query: string): void {
-    this.filterCoordinator.setSearchQuery(query);
-    this.syncMapAndAnalytics();
-    void this.runEngineAnalyticsNow();
-    this.publish();
-  }
-
-  public resetFilters(): void {
-    this.filterCoordinator.reset();
-    this.activeHubCode = "WORLD";
-    this.syncMapAndAnalytics();
-    void this.runEngineAnalyticsNow();
-    this.mapCoordinator.flyTo(this.countryHubRegistry.getWorldView());
-    this.publish();
-  }
-
-  public clearError(): void {
-    this.clearErrors();
-    this.publish();
-  }
+  // ---- Core Internal Guards & Synchronization ----
 
   /**
    * Unbypassable Layer 1 security fence: immediately blocks all write operations in viewer mode.
@@ -4465,55 +1899,65 @@ export class WorldMapFacade {
     }
   }
 
-  private syncDefaultLensWeightForWorkspace(workspace: WorkspaceMetadata): void {
-    const current = this.mapCoordinator.getDeckLensConfig();
-    const preferredField = workspace.metricFields[0] ?? "count";
-    this.mapCoordinator.setDeckLensConfig({
-      ...current,
-      weightMetricField: preferredField,
-    });
+  private setPickCoordinateModeInternal(enabled: boolean): void {
+    this.state.isPickCoordinateMode = enabled;
+    this.coordinators.mapCoordinator.setPickCoordinateMode(enabled);
   }
 
-  private rebuildOverlayDatasetsFromCache(): void {
-    const ids = this.workspaceManager.getOverlayWorkspaceIds();
-    const workspaces = this.workspaceManager.getWorkspaces();
-    const datasets: OverlayWorkspaceDataset[] = [];
-
-    ids.forEach((id, index) => {
-      const meta = workspaces.find((w) => w.id === id);
-      const places = this.overlayCache.get(id);
-      if (meta && places) {
-        datasets.push({
-          workspaceId: meta.id,
-          name: meta.name,
-          color: this.workspaceManager.getOverlayColorForIndex(index),
-          places,
-        });
-      }
-    });
-
-    this.overlayDatasets = datasets;
+  private clearErrors(): void {
+    this.state.errorMessage = null;
+    this.state.validationIssues = [];
   }
 
-  private async runEngineAnalyticsNow(customGroupByField?: string): Promise<void> {
-    const seq = ++this.analyticsSequence;
-    const allPlaces = this.placeRepository.getAllPlaces();
-    const filtered = this.filterCoordinator.filterPlaces(allPlaces);
-    const activeWorkspace = this.workspaceManager.getActiveWorkspace();
+  private syncMapAndAnalytics(): void {
+    const { coordinators } = this;
+    const allPlaces = coordinators.placeRepository.getAllPlaces();
+    coordinators.timelineCoordinator.syncPlaces(allPlaces);
+    const filtered = coordinators.filterCoordinator.filterPlaces(allPlaces);
+    const collection =
+      coordinators.filterCoordinator.toFeatureCollection(filtered);
+    coordinators.mapCoordinator.syncPlaces(collection);
+
+    const activeWorkspace = coordinators.workspaceManager.getActiveWorkspace();
+    const summary = coordinators.analyticsCoordinator.computeSummary(
+      filtered,
+      activeWorkspace,
+    );
+    this.state.latestEngineAnalytics = summary;
+    coordinators.mapCoordinator.syncChoropleth(
+      summary.choroplethByCountry,
+      activeWorkspace?.themeType ?? "travel",
+      activeWorkspace?.colorScheme ?? DEFAULT_TRAVEL_COLOR_SCHEME,
+    );
+
+    const spatialState = coordinators.spatialToolCoordinator.getState();
+    if (spatialState.mode === "radius_query" && spatialState.radiusCenter) {
+      void this.outingExploration.runRadiusQueryNow();
+    }
+  }
+
+  private async runEngineAnalyticsNow(
+    customGroupByField?: string,
+  ): Promise<void> {
+    const { coordinators, state } = this;
+    const seq = ++state.analyticsSequence;
+    const allPlaces = coordinators.placeRepository.getAllPlaces();
+    const filtered = coordinators.filterCoordinator.filterPlaces(allPlaces);
+    const activeWorkspace = coordinators.workspaceManager.getActiveWorkspace();
 
     try {
-      const result = await this.analyticsCoordinator.runEngineAnalytics(
+      const result = await coordinators.analyticsCoordinator.runEngineAnalytics(
         filtered,
         activeWorkspace,
-        this.overlayDatasets,
+        state.overlayDatasets,
         customGroupByField,
       );
-      if (seq !== this.analyticsSequence) {
+      if (seq !== state.analyticsSequence) {
         return;
       }
-      this.latestEngineAnalytics = result.summary;
-      this.latestOverlayComparisons = result.overlayComparisons;
-      this.latestTelemetry = result.telemetry;
+      state.latestEngineAnalytics = result.summary;
+      state.latestOverlayComparisons = result.overlayComparisons;
+      state.latestTelemetry = result.telemetry;
       this.publish();
     } catch (error) {
       console.warn(
@@ -4523,431 +1967,8 @@ export class WorldMapFacade {
     }
   }
 
-  private resolveWorkspaceIdForMutation(): string | undefined {
-    const workspaces = this.workspaceManager.getWorkspaces();
-    return workspaces.length > 0
-      ? this.workspaceManager.getActiveWorkspaceId()
-      : undefined;
-  }
-
-  private focusCameraForWorkspace(_workspace: WorkspaceMetadata): void {
-    const places = this.placeRepository.getAllPlaces();
-    const tracks = this.workspaceManager.getActiveTracks().features;
-    if (places.length === 0 && tracks.length === 0) {
-      this.mapCoordinator.flyTo(this.countryHubRegistry.getWorldView());
-      return;
-    }
-
-    const activePitch =
-      this.mapCoordinator.getDeckLens() === "hexagon3d"
-        ? 48
-        : this.mapCoordinator.getDeckLens() === "arc"
-          ? 30
-          : 0;
-
-    if (tracks.length > 0) {
-      this.mapCoordinator.fitToPlacesAndTracks(places, tracks, {
-        maxZoom: 12,
-        pitch: activePitch,
-        durationMs: 1200,
-      });
-      return;
-    }
-
-    this.mapCoordinator.fitToFeatures(places, {
-      maxZoom: 10,
-      pitch: activePitch,
-      durationMs: 1200,
-    });
-  }
-
-  private waitWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
-    if (signal?.aborted) {
-      return Promise.resolve(true);
-    }
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        signal?.removeEventListener("abort", onAbort);
-        resolve(false);
-      }, ms);
-      const onAbort = () => {
-        clearTimeout(timer);
-        resolve(true);
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-    });
-  }
-
-  private clearSpatialToolInternal(): void {
-    this.spatialToolCoordinator.clear();
-    this.syncSpatialOverlayToMap();
-  }
-
-  private syncSpatialOverlayToMap(): void {
-    this.mapCoordinator.setSpatialToolActive(
-      this.spatialToolCoordinator.isActive(),
-    );
-    this.mapCoordinator.syncSpatialOverlay(
-      this.spatialToolCoordinator.buildOverlayGeoJson(),
-    );
-  }
-
-  private handleSpatialToolMapClick(coordinates: Coordinates): void {
-    const { state, needsRadiusQuery } =
-      this.spatialToolCoordinator.handleMapClick(coordinates);
-    this.syncSpatialOverlayToMap();
-    this.publish();
-    if (needsRadiusQuery) {
-      this.rightDrawerTab = "analytics";
-      this.isAnalyticsOpen = true;
-      this.publish();
-      void this.runRadiusQueryNow();
-      return;
-    }
-
-    if (
-      state.mode === "distance_ruler" &&
-      state.ruler.start &&
-      state.ruler.end
-    ) {
-      void this.runDistanceRulerRoadRoute(state.ruler.start, state.ruler.end);
-    } else {
-      this.abortDistanceRulerRoadRoute();
-    }
-  }
-
-  private abortDistanceRulerRoadRoute(): void {
-    this.rulerRoadSequence += 1;
-    if (this.rulerRoadAbortController) {
-      try {
-        this.rulerRoadAbortController.abort();
-      } catch {
-        // Ignore abort errors
-      }
-      this.rulerRoadAbortController = null;
-    }
-  }
-
-  private async runDistanceRulerRoadRoute(
-    start: Coordinates,
-    end: Coordinates,
-  ): Promise<void> {
-    this.abortDistanceRulerRoadRoute();
-    const seq = ++this.rulerRoadSequence;
-    const controller =
-      typeof AbortController !== "undefined" ? new AbortController() : null;
-    this.rulerRoadAbortController = controller;
-
-    this.spatialToolCoordinator.setRulerLoadingRoad(true);
-    this.publish();
-
-    const result = await this.tripPlannerCoordinator.fetchTwoPointRoadRoute(
-      start,
-      end,
-      "walk",
-      controller?.signal,
-    );
-
-    if (seq !== this.rulerRoadSequence) {
-      return;
-    }
-    if (this.rulerRoadAbortController === controller) {
-      this.rulerRoadAbortController = null;
-    }
-
-    if (result) {
-      this.spatialToolCoordinator.setRulerRoadRoute(
-        result.route.totalDistanceKm,
-        result.route.geometry,
-      );
-    } else {
-      this.spatialToolCoordinator.setRulerRoadRoute(null, null);
-    }
-    this.syncSpatialOverlayToMap();
-    this.publish();
-  }
-
-  private async runRadiusQueryNow(): Promise<void> {
-    const state = this.spatialToolCoordinator.getState();
-    if (state.mode !== "radius_query" || !state.radiusCenter) {
-      return;
-    }
-
-    const seq = ++this.radiusQuerySequence;
-    const allPlaces = this.placeRepository.getAllPlaces();
-    const filtered = this.filterCoordinator.filterPlaces(allPlaces);
-    const activeWorkspace = this.workspaceManager.getActiveWorkspace();
-    const [centerLng, centerLat] = state.radiusCenter;
-
-    try {
-      const result = await this.analyticsCoordinator.queryWithinRadius(
-        filtered,
-        activeWorkspace,
-        centerLng,
-        centerLat,
-        state.radiusKm,
-      );
-      if (seq !== this.radiusQuerySequence) {
-        return;
-      }
-      this.spatialToolCoordinator.setRadiusResult(result);
-      this.latestTelemetry = this.analyticsCoordinator.getLastTelemetry();
-      this.publish();
-    } catch (error) {
-      console.warn(
-        "[WorldMapFacade] Radius buffer spatial query failed:",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-  }
-
-  private handleCoordinatePicked(coordinates: Coordinates): void {
-    if (this.pendingPhotoDraftIdForPick) {
-      const targetDraftId = this.pendingPhotoDraftIdForPick;
-      this.pendingPhotoDraftIdForPick = null;
-      this.setPickCoordinateModeInternal(false);
-      void this.pinIngestedPhoto(targetDraftId, coordinates);
-      return;
-    }
-
-    this.draftCoordinates = coordinates;
-    this.draftLocationPrefill = null;
-    if (this.editorMode === "closed" || this.editorMode === "view") {
-      this.editorMode = "create";
-      this.selectedPlaceId = null;
-      this.mapCoordinator.setSelectedPlaceId(null);
-    }
-    this.setPickCoordinateModeInternal(false);
-
-    if (!this.isReadOnly()) {
-      const seq = ++this.reverseGeocodeSequence;
-      this.isReverseGeocoding = true;
-      this.publish();
-
-      const [lng, lat] = coordinates;
-      const locale = this.localeCoordinator.getLocale();
-      void this.geocodingCoordinator
-        .reverseGeocode(lng, lat, locale)
-        .then((prefill) => {
-          if (seq !== this.reverseGeocodeSequence) {
-            return;
-          }
-          this.isReverseGeocoding = false;
-          if (
-            prefill &&
-            (this.editorMode === "create" || this.editorMode === "edit")
-          ) {
-            this.draftLocationPrefill = prefill;
-          }
-          this.publish();
-        })
-        .catch(() => {
-          if (seq !== this.reverseGeocodeSequence) {
-            return;
-          }
-          this.isReverseGeocoding = false;
-          this.publish();
-        });
-      return;
-    }
-
-    this.publish();
-  }
-
-  private setPickCoordinateModeInternal(enabled: boolean): void {
-    this.isPickCoordinateMode = enabled;
-    this.mapCoordinator.setPickCoordinateMode(enabled);
-  }
-
-  private syncMapAndAnalytics(): void {
-    const allPlaces = this.placeRepository.getAllPlaces();
-    this.timelineCoordinator.syncPlaces(allPlaces);
-    const filtered = this.filterCoordinator.filterPlaces(allPlaces);
-    const collection = this.filterCoordinator.toFeatureCollection(filtered);
-    this.mapCoordinator.syncPlaces(collection);
-
-    const activeWorkspace = this.workspaceManager.getActiveWorkspace();
-    const summary = this.analyticsCoordinator.computeSummary(
-      filtered,
-      activeWorkspace,
-    );
-    this.latestEngineAnalytics = summary;
-    this.mapCoordinator.syncChoropleth(
-      summary.choroplethByCountry,
-      activeWorkspace?.themeType ?? "travel",
-      activeWorkspace?.colorScheme ?? DEFAULT_TRAVEL_COLOR_SCHEME,
-    );
-
-    const spatialState = this.spatialToolCoordinator.getState();
-    if (spatialState.mode === "radius_query" && spatialState.radiusCenter) {
-      void this.runRadiusQueryNow();
-    }
-  }
-
-  private clearErrors(): void {
-    this.errorMessage = null;
-    this.validationIssues = [];
-  }
-
-  private syncWaybackToMap(): void {
-    const state = this.waybackCoordinator.getState();
-    this.mapCoordinator.syncWaybackOverlay({
-      enabled: state.enabled,
-      tileUrl: state.selectedRelease?.tileUrl ?? null,
-      opacity: this.waybackCoordinator.getEffectiveOpacity(),
-    });
-  }
-
-  private composeCombinedAttribution(): string {
-    const parts: string[] = [
-      this.basemapStyleCoordinator.getAttributionText(),
-      ...this.osintFeedCoordinator.getActiveAttributions(),
-    ];
-    const waybackAttr = this.waybackCoordinator.getAttributionText();
-    if (waybackAttr) {
-      parts.push(waybackAttr);
-    }
-    const weatherAttr = this.weatherCoordinator.getAttributionText();
-    if (weatherAttr) {
-      parts.push(weatherAttr);
-    }
-    return Array.from(new Set(parts)).join(" | ");
-  }
-
-  private resolveRandomPickPool(filteredPlaces: readonly PlaceFeature[]): {
-    readonly candidates: readonly PlaceFeature[];
-    readonly fromRadius: boolean;
-  } {
-    const spatial = this.spatialToolCoordinator.getState();
-    if (spatial.mode === "radius_query" && spatial.radiusResult !== null) {
-      const matchingIds = new Set(spatial.radiusResult.matchingPlaceIds);
-      return {
-        candidates: filteredPlaces.filter((place) => matchingIds.has(place.id)),
-        fromRadius: true,
-      };
-    }
-    return {
-      candidates: filteredPlaces,
-      fromRadius: false,
-    };
-  }
-
-  private buildSnapshot(): WorldMapSnapshot {
-    const places = this.placeRepository.getAllPlaces();
-    const filteredPlaces = this.filterCoordinator.filterPlaces(places);
-    const randomPickPool = this.resolveRandomPickPool(filteredPlaces);
-    const hubCountries = this.countryHubRegistry.getHubCountries();
-    const hubCodes = hubCountries.map((country) => country.code);
-    const activeWorkspace = this.workspaceManager.getActiveWorkspace();
-    const analytics =
-      this.latestEngineAnalytics ??
-      this.analyticsCoordinator.computeSummary(filteredPlaces, activeWorkspace);
-
-    return {
-      appMode: this.appMode,
-      isReadOnly: this.appMode === "viewer",
-      storageAdapterName: this.workspaceManager.getStorageAdapterName(),
-      locale: this.localeCoordinator.getLocale(),
-      translations: this.localeCoordinator.getTranslations(),
-      workspaces: this.workspaceManager.getWorkspaces(),
-      activeWorkspaceId: this.workspaceManager.getActiveWorkspaceId(),
-      activeWorkspace,
-      visualMode: this.mapCoordinator.getVisualMode(),
-      basemapMode: this.basemapStyleCoordinator.getBasemapMode(),
-      basemapAttribution: this.composeCombinedAttribution(),
-      buildings3DEnabled: this.basemapStyleCoordinator.isBuildings3DEnabled(),
-      nativePoisEnabled: this.basemapStyleCoordinator.isNativePoisEnabled(),
-      currentZoom: this.currentZoom,
-      currentCenterLat: this.currentCenterLat,
-      mapScaleBar: this.tripPlannerCoordinator.computeScaleBar(
-        this.currentZoom,
-        this.currentCenterLat,
-      ),
-      currentPitch: this.currentPitch,
-      currentBearing: this.currentBearing,
-      contextMenu: this.contextMenu,
-      osint: this.osintFeedCoordinator.getState(),
-      wayback: this.waybackCoordinator.getState(),
-      weather: this.weatherCoordinator.getState(),
-      worldClocks: this.worldClockCoordinator.getState(),
-      webcams: this.liveWebcamCoordinator.getState(),
-      deckLens: this.mapCoordinator.getDeckLens(),
-      deckLensConfig: this.mapCoordinator.getDeckLensConfig(),
-      deckHoverTooltip: this.deckHoverTooltip,
-      overlayWorkspaceIds: this.workspaceManager.getOverlayWorkspaceIds(),
-      overlayDatasets: this.overlayDatasets,
-      overlayComparisons: this.latestOverlayComparisons,
-      queryTelemetry: this.latestTelemetry,
-      viewportSyncEnabled: this.analyticsCoordinator.isViewportSyncEnabled(),
-      viewportBounds: this.analyticsCoordinator.getViewportBounds(),
-      analytics,
-      isAnalyticsOpen: this.isAnalyticsOpen,
-      rightDrawerTab: this.rightDrawerTab,
-      countryIntel: this.countryIntel,
-      bookmarks: this.bookmarkCoordinator.getBookmarks(),
-      draftLocationPrefill: this.draftLocationPrefill,
-      isReverseGeocoding: this.isReverseGeocoding,
-      isExportingPng: this.isExportingPng,
-      lastPngExportMessage: this.lastPngExportMessage,
-      spatialTool: this.spatialToolCoordinator.getState(),
-      timeline: this.timelineCoordinator.getState(),
-      photoIngestDrafts: this.photoIngestDrafts,
-      isIngestingPhotos: this.isIngestingPhotos,
-      places,
-      filteredPlaces,
-      randomPickCandidateCount: randomPickPool.candidates.length,
-      lastRandomPickedPlaceId: this.lastRandomPickedPlaceId,
-      isRandomPickFromRadius: randomPickPool.fromRadius,
-      workspaceTracks: this.workspaceManager.getActiveTracks(),
-      tracksVisible: this.tracksVisible,
-      selectedTrack: this.selectedTrack,
-      story: this.storyModeCoordinator.getState(),
-      regions: this.countryHubRegistry.getRegions(),
-      hubCountries,
-      worldCountries: this.countryHubRegistry.getAllWorldCountries(),
-      countryStats: this.filterCoordinator.computeCountryStats(places, hubCodes),
-      worldStats: this.filterCoordinator.computeWorldStats(places),
-      availableTags: this.filterCoordinator.extractAvailableTags(places),
-      availableCompanions:
-        this.filterCoordinator.extractAvailableCompanions(places),
-      availableCountries: this.filterCoordinator.extractAvailableCountries(
-        places,
-        hubCodes,
-      ),
-      filters: this.filterCoordinator.getCriteria(),
-      activeHubCode: this.activeHubCode,
-      selectedPlaceId: this.selectedPlaceId,
-      selectedPlace: this.selectedPlaceId
-        ? (this.placeRepository.getById(this.selectedPlaceId) ?? null)
-        : null,
-      inspectedLocation: this.inspectedLocation,
-      matchedSavedPlaceForInspection:
-        this.locationInspectCoordinator.findMatchingSavedPlace(
-          this.inspectedLocation,
-          places,
-        ),
-      transitLookup: this.nearbyDiscoveryCoordinator.getTransitLookupState(),
-      tripPlanner: this.tripPlannerCoordinator.buildState(places),
-      nearby: this.nearbyDiscoveryCoordinator.getState(),
-      userGpsLocation: this.userGpsLocation,
-      userGpsAccuracyMeters: this.userGpsAccuracyMeters,
-      userLocation: this.userLocation,
-      previousCameraState: this.previousCameraState,
-      mobileSheetCollapseToken: this.mobileSheetCollapseToken,
-      editorMode: this.editorMode,
-      draftCoordinates: this.draftCoordinates,
-      isPickCoordinateMode: this.isPickCoordinateMode,
-      projection: this.mapCoordinator.getProjection(),
-      isMapReady: this.isMapReady,
-      isLoading: this.isLoading,
-      isSaving: this.isSaving,
-      errorMessage: this.errorMessage,
-      validationIssues: this.validationIssues,
-    };
-  }
-
   private publish(): void {
-    this.snapshot = this.buildSnapshot();
+    this.snapshot = this.snapshotAssembler.buildSnapshot();
     for (const listener of this.listeners) {
       listener();
     }

@@ -8,11 +8,11 @@
 
 <h3>
 
-**[🌐 Try Live App & Install Mobile PWA → `orbis-map-sdb.pages.dev`](orbis.orbis-atlas.workers.dev)**
+**[🌐 Try Live App & Install Mobile PWA → `orbis.orbis-atlas.workers.dev`](https://orbis.orbis-atlas.workers.dev)**
 
 </h3>
 
-[![Live App](https://img.shields.io/badge/Live%20App-orbis--map--sdb.pages.dev-0ea5e9?logo=cloudflarepages&logoColor=white)](https://orbis-map-sdb.pages.dev)
+[![Live App](https://img.shields.io/badge/Live%20App-orbis.orbis--atlas.workers.dev-0ea5e9?logo=cloudflareworkers&logoColor=white)](https://orbis.orbis-atlas.workers.dev)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE)
 [![Zero API Key](https://img.shields.io/badge/API%20Key-Zero%20Required-f59e0b)](#10-third-party-data-licensing--non-commercial-notice)
 [![Local-First](https://img.shields.io/badge/Privacy-100%25%20Local--First-6366f1)](#7-tri-mode-architecture-studio-pwa-viewer)
@@ -45,13 +45,13 @@
 
 You don't need to clone the repo, create an account, or configure any API key to try **Orbis**:
 
-- **Instant Browser Preview**: Open **[https://orbis-map-sdb.pages.dev](https://orbis-map-sdb.pages.dev)** to explore the 3D Globe, switch workspaces to the 24-hub **US Data Centers Sample**, test **3D Hexagon / Heatmap** lenses, scrub **Esri Wayback** historical satellite imagery, or measure real road routes with the **Street-Network Distance Ruler**.
+- **Instant Browser Preview**: Open **[https://orbis.orbis-atlas.workers.dev](https://orbis.orbis-atlas.workers.dev)** to explore the 3D Globe, switch workspaces to the 24-hub **US Data Centers Sample**, test **3D Hexagon / Heatmap** lenses, scrub **Esri Wayback** historical satellite imagery, or measure real road routes with the **Street-Network Distance Ruler**.
 - **Install on iPhone (iOS Safari PWA)**:
-  1. Open **[https://orbis-map-sdb.pages.dev](https://orbis-map-sdb.pages.dev)** in **Safari**.
+  1. Open **[https://orbis.orbis-atlas.workers.dev](https://orbis.orbis-atlas.workers.dev)** in **Safari**.
   2. Tap the **Share** button (square with upward arrow) → **Add to Home Screen** → **Add**.
   3. Launch **Orbis** from your Home Screen for a full-screen 3D map & **Mobile Bottom Sheet** interface tuned for iPhone Dynamic Island & Home Indicator safe areas.
 - **Install on Android (Chrome PWA)**:
-  1. Open **[https://orbis-map-sdb.pages.dev](https://orbis-map-sdb.pages.dev)** in **Chrome**.
+  1. Open **[https://orbis.orbis-atlas.workers.dev](https://orbis.orbis-atlas.workers.dev)** in **Chrome**.
   2. Tap the **`⋮` Menu** → **Install app** (or **Add to Home screen**).
 - **Install on Desktop (Chrome / Edge)**: Click the **Install** icon in the browser address bar to run Orbis as a standalone desktop window.
 
@@ -190,6 +190,7 @@ Deploy your own free read-only public demo, host a personal installable iOS/Andr
 npm run build:viewer
 
 # Personal read-write installable PWA using IndexedDB (outputs dist-pwa/, ~4 MiB, 0 .wasm)
+# Deployed automatically via Cloudflare Workers Static Assets (wrangler.jsonc + worker/index.ts)
 npm run build:pwa
 
 # Standalone macOS .app and .dmg installer (requires Rust + Xcode Command Line Tools)
@@ -239,7 +240,7 @@ All online map tiles, geocoding, routing, weather, and live OSINT feeds in **Orb
 | **Esri World Imagery & Wayback** | Real satellite, hybrid basemap & 2014–Latest historical imagery | `Powered by Esri (Esri, Maxar, Earthstar Geographics)` / `Powered by Esri (World Imagery Wayback - YYYY-MM-DD)` |
 | **Open-Meteo** | Global current weather & 3-day forecast | `Weather data by Open-Meteo.com (CC BY 4.0)` (2-decimal rounded coords + 10m cache) |
 | **Photon / Nominatim (OSM)** | Global geocoding & reverse geocoding | OpenStreetMap ODbL |
-| **Google News RSS** | Country live news headlines | Standard public RSS feed (15m local cache) |
+| **Google News RSS** | Country & landmark live news headlines | Standard public RSS feed (10m local cache; desktop inline RSS + 1-click official Google News portal fallback on cloud-hosted PWA) |
 | **USGS Earthquakes** | Real-time global seismic feed | U.S. Public Domain |
 | **TeleGeography Submarine Cable Map** | Global submarine fiber cables & landing points | `© TeleGeography (CC BY-NC-SA 3.0)` (Non-Commercial, 7-day local cache) |
 | **OpenSky Network** | Regional live ADS-B flight positions | `Data: OpenSky Network (Non-Commercial)` (opt-in, zoom/area capped, 429 backoff) |

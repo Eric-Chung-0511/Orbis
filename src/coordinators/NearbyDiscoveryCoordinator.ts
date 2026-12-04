@@ -11,6 +11,7 @@ import {
   type NearbyOverlayRenderData,
   type NearbyPoiItem,
   type NearbyRadiusMeters,
+  type NearbyResultSource,
   type TransitLookupState,
 } from "../domain/index.ts";
 import { OverpassNearbyClient } from "../services/index.ts";
@@ -48,6 +49,8 @@ export class NearbyDiscoveryCoordinator {
   private hasSearched = false;
   private radiusMeters: NearbyRadiusMeters = 500;
   private results: readonly NearbyPoiItem[] = [];
+  private resultSource: NearbyResultSource = null;
+  private fallbackNotice: string | null = null;
   private isLoading = false;
   private errorMessage: string | null = null;
   private isFromCache = false;
@@ -55,6 +58,17 @@ export class NearbyDiscoveryCoordinator {
   private lastRandomPickedId: string | null = null;
   private lastUpdatedAt: string | null = null;
   private requestSeq = 0;
+  private lastSearchOutcome: {
+    readonly requestId: number;
+    readonly aborted: boolean;
+    readonly isOffline: boolean;
+    readonly hadError: boolean;
+  } = {
+    requestId: 0,
+    aborted: false,
+    isOffline: false,
+    hadError: false,
+  };
   private activeAbortController: AbortController | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingDebounceResolve: ((state: NearbyDiscoveryState) => void) | null =
@@ -89,6 +103,8 @@ export class NearbyDiscoveryCoordinator {
       activeRequestId: this.requestSeq,
       radiusMeters: this.radiusMeters,
       results: this.results,
+      resultSource: this.resultSource,
+      fallbackNotice: this.fallbackNotice,
       isLoading: this.isLoading,
       errorMessage: this.errorMessage,
       isFromCache: this.isFromCache,
@@ -96,6 +112,15 @@ export class NearbyDiscoveryCoordinator {
       lastRandomPickedId: this.lastRandomPickedId,
       lastUpdatedAt: this.lastUpdatedAt,
     };
+  }
+
+  public getLastSearchOutcome(): {
+    readonly requestId: number;
+    readonly aborted: boolean;
+    readonly isOffline: boolean;
+    readonly hadError: boolean;
+  } {
+    return this.lastSearchOutcome;
   }
 
   public getOverlayRenderData(): NearbyOverlayRenderData {
@@ -137,6 +162,8 @@ export class NearbyDiscoveryCoordinator {
     this.intent = null;
     this.hasSearched = false;
     this.results = [];
+    this.resultSource = null;
+    this.fallbackNotice = null;
     this.isLoading = false;
     this.isFromCache = false;
     this.selectedNearbyId = null;
@@ -152,6 +179,7 @@ export class NearbyDiscoveryCoordinator {
     this.selectedNearbyId = null;
     this.lastRandomPickedId = null;
     this.errorMessage = null;
+    this.fallbackNotice = null;
     this.randomPicker.reset();
   }
 
@@ -164,6 +192,7 @@ export class NearbyDiscoveryCoordinator {
     this.selectedNearbyId = null;
     this.lastRandomPickedId = null;
     this.errorMessage = null;
+    this.fallbackNotice = null;
     this.randomPicker.reset();
   }
 
@@ -229,6 +258,7 @@ export class NearbyDiscoveryCoordinator {
     this.isLoading = true;
     this.hasSearched = true;
     this.errorMessage = null;
+    this.fallbackNotice = null;
     options.onLoadingStart?.();
 
     const waitMs = options.debounce ? this.debounceMs : 0;
@@ -242,6 +272,14 @@ export class NearbyDiscoveryCoordinator {
         }, waitMs);
       });
       if (!proceeded || myRequestId !== this.requestSeq) {
+        if (myRequestId === this.requestSeq) {
+          this.lastSearchOutcome = {
+            requestId: myRequestId,
+            aborted: true,
+            isOffline: false,
+            hadError: false,
+          };
+        }
         return this.getState();
       }
     }
@@ -263,6 +301,14 @@ export class NearbyDiscoveryCoordinator {
       controller.signal.aborted ||
       response.aborted
     ) {
+      if (myRequestId === this.requestSeq) {
+        this.lastSearchOutcome = {
+          requestId: myRequestId,
+          aborted: true,
+          isOffline: false,
+          hadError: false,
+        };
+      }
       return this.getState();
     }
 
@@ -273,17 +319,89 @@ export class NearbyDiscoveryCoordinator {
     this.isLoading = false;
     this.isFromCache = response.isFromCache;
     this.errorMessage = response.errorMessage;
+    this.lastSearchOutcome = {
+      requestId: myRequestId,
+      aborted: false,
+      isOffline: Boolean(response.isOfflineError),
+      hadError: Boolean(response.errorMessage),
+    };
     if (!response.errorMessage) {
       this.results = response.items;
+      this.resultSource = "overpass";
+      this.fallbackNotice = null;
       this.selectedNearbyId = null;
       this.lastRandomPickedId = null;
       this.lastUpdatedAt = new Date().toISOString();
       this.randomPicker.reset();
     } else {
       this.results = [];
+      this.resultSource = null;
+      this.fallbackNotice = null;
     }
 
     return this.getState();
+  }
+
+  /**
+   * Populates nearby discovery results from already-loaded MapLibre native
+   * vector tile POIs when all public Overpass mirrors are temporarily busy.
+   * Guarded by `requestSeq` so superseded searches cannot overwrite newer state.
+   */
+  public applyVectorFallbackResults(
+    items: readonly NearbyPoiItem[],
+    fallbackNotice: string,
+    expectedRequestId?: number,
+  ): boolean {
+    if (
+      expectedRequestId !== undefined &&
+      expectedRequestId !== this.requestSeq
+    ) {
+      return false;
+    }
+    if (items.length === 0) {
+      return false;
+    }
+
+    const sorted = [...items]
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)
+      .map((item, idx) => ({
+        ...item,
+        isNearest: idx === 0,
+      }));
+
+    this.results = sorted;
+    this.resultSource = "map_vector_fallback";
+    this.fallbackNotice = fallbackNotice;
+    this.errorMessage = null;
+    this.isFromCache = false;
+    this.isLoading = false;
+    this.selectedNearbyId = null;
+    this.lastRandomPickedId = null;
+    this.lastUpdatedAt = new Date().toISOString();
+    this.randomPicker.reset();
+    return true;
+  }
+
+  /**
+   * Appends street-level zoom guidance to the active Overpass-busy error
+   * message when local vector POI fallback yielded 0 loaded features.
+   */
+  public appendZoomInGuidance(
+    guidance: string,
+    expectedRequestId?: number,
+  ): void {
+    if (
+      expectedRequestId !== undefined &&
+      expectedRequestId !== this.requestSeq
+    ) {
+      return;
+    }
+    if (!this.errorMessage || !guidance.trim()) {
+      return;
+    }
+    if (!this.errorMessage.includes(guidance)) {
+      this.errorMessage = `${this.errorMessage} ${guidance}`;
+    }
   }
 
   /**
@@ -419,12 +537,20 @@ export class NearbyDiscoveryCoordinator {
     this.intent = null;
     this.hasSearched = false;
     this.results = [];
+    this.resultSource = null;
+    this.fallbackNotice = null;
     this.isLoading = false;
     this.errorMessage = null;
     this.isFromCache = false;
     this.selectedNearbyId = null;
     this.lastRandomPickedId = null;
     this.lastUpdatedAt = null;
+    this.lastSearchOutcome = {
+      requestId: this.requestSeq,
+      aborted: true,
+      isOffline: false,
+      hadError: false,
+    };
     this.randomPicker.reset();
   }
 }

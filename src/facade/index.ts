@@ -159,6 +159,7 @@ export type {
   NearbyOverlayRenderData,
   NearbyPoiItem,
   NearbyRadiusMeters,
+  NearbyResultSource,
   NewsHeadlineItem,
   OsintEarthquakeItem,
   OsintFlightItem,

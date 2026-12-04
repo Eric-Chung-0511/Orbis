@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PlacesApiMiddleware } from "../server/PlacesApiMiddleware.ts";
 import {
+  MapEngineCoordinator,
   NearbyDiscoveryCoordinator,
   PlaceRepositoryManager,
   WorkspaceDatasetManager,
@@ -16,9 +17,21 @@ import {
 } from "../src/domain/index.ts";
 import { WorldMapFacade } from "../src/facade/index.ts";
 import {
+  NATIVE_POI_LABELS_LAYER_ID,
+  NativePoiLayerTool,
+  type NativePoiMapLike,
+  type NativePoiRenderedFeatureLike,
+} from "../src/map/index.ts";
+import {
   IndexedDbStorageAdapter,
+  OVERPASS_CACHE_TTL_MS,
+  OVERPASS_COOLDOWN_FAILURE_MS,
+  OVERPASS_COOLDOWN_RATE_LIMIT_MS,
+  OVERPASS_PERSISTENT_CACHE_MAX_ENTRIES,
+  OVERPASS_PERSISTENT_CACHE_STORAGE_KEY,
   OverpassNearbyClient,
   type IndexedDbKeyValueStore,
+  type OverpassPersistentStorageLike,
 } from "../src/services/index.ts";
 
 const ROOT_DIR = path.resolve(process.cwd());
@@ -104,12 +117,12 @@ const SAMPLE_OVERPASS_RESPONSE = {
 };
 
 describe("Nearby Discovery Radar (Overpass API) & Mobile Bottom Sheet Scroll Fix", () => {
-  it("builds lightweight Overpass QL queries ([timeout:12], out center 60) for all 7 intent presets", () => {
+  it("builds lightweight Overpass QL queries ([timeout:8], out center 60) for all 7 intent presets", () => {
     const client = new OverpassNearbyClient({ appMode: "pwa" });
     const anchor: [number, number] = [121.5225, 25.103];
 
     const restaurantQl = client.buildOverpassQuery(anchor, 500, "restaurant");
-    expect(restaurantQl).toContain("[out:json][timeout:12];");
+    expect(restaurantQl).toContain("[out:json][timeout:8];");
     expect(restaurantQl).toContain('["amenity"~"^(restaurant|fast_food|food_court)$"]["name"]');
     expect(restaurantQl).toContain("(around:500,25.103000,121.522500)");
     expect(restaurantQl).toContain("out center 60;");
@@ -588,5 +601,466 @@ describe("Nearby Discovery Radar (Overpass API) & Mobile Bottom Sheet Scroll Fix
     expect(mobileTopBarSrc).toContain('data-testid="mobile-workspace-picker"');
     expect(mobileTopBarSrc).not.toContain('aria-label={translations["analytics.toggleButton"]}');
     expect(mobileTopBarSrc).toContain('facade.setRightDrawerTab("analytics")');
+
+    // Verify NearbyDiscoveryPanel exposes fallback badge, banner, retry, and 44px touch-target error retry
+    const nearbyPanelSrc = readFileSync(
+      path.join(ROOT_DIR, "src/features/nearby-radar/NearbyDiscoveryPanel.tsx"),
+      "utf8",
+    );
+    expect(nearbyPanelSrc).toContain('data-testid="nearby-vector-fallback-badge"');
+    expect(nearbyPanelSrc).toContain('data-testid="nearby-vector-fallback-banner"');
+    expect(nearbyPanelSrc).toContain('data-testid="nearby-vector-fallback-retry"');
+    expect(nearbyPanelSrc).toContain('data-testid="nearby-error-retry-button"');
+    expect(nearbyPanelSrc).toContain("min-h-[44px]");
+  });
+
+  it("enforces per-mirror Circuit Breaker cooldowns (120s for 429, 60s for 504/timeout), sticky healthy mirror preference, and half-open probe when all mirrors cool down", async () => {
+    let nowMs = 1_000_000;
+    const mirrorBehavior: Record<string, () => Promise<Response>> = {
+      [OVERPASS_MIRROR_URLS[0]!]: async () =>
+        new Response("Too Many Requests", { status: 429 }),
+      [OVERPASS_MIRROR_URLS[1]!]: async () =>
+        new Response(JSON.stringify(SAMPLE_OVERPASS_RESPONSE), { status: 200 }),
+      [OVERPASS_MIRROR_URLS[2]!]: async () =>
+        new Response(JSON.stringify(SAMPLE_OVERPASS_RESPONSE), { status: 200 }),
+    };
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      calls.push(url);
+      return mirrorBehavior[url]!();
+    });
+
+    const client = new OverpassNearbyClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      persistentStorage: null,
+      nowProvider: () => nowMs,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    // 1. Mirror 0 returns 429 (120s cooldown) -> fails over to Mirror 1 and succeeds
+    const r1 = await client.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 500,
+      intent: "restaurant",
+      locale: "zh-TW",
+    });
+    expect(r1.errorMessage).toBeNull();
+    expect(r1.resolvedMirrorUrl).toBe(OVERPASS_MIRROR_URLS[1]);
+    expect(calls).toEqual([OVERPASS_MIRROR_URLS[0], OVERPASS_MIRROR_URLS[1]]);
+
+    // 2. Next distinct query immediately prefers sticky healthy Mirror 1 (skipping cooling Mirror 0)
+    calls.length = 0;
+    nowMs += 5_000;
+    const r2 = await client.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 500,
+      intent: "cafe",
+      locale: "zh-TW",
+    });
+    expect(r2.errorMessage).toBeNull();
+    expect(calls).toEqual([OVERPASS_MIRROR_URLS[1]]);
+
+    // 3. Now Mirror 1 returns 504 (60s cooldown) -> skips Mirror 0 (still cooling) and succeeds on Mirror 2
+    calls.length = 0;
+    mirrorBehavior[OVERPASS_MIRROR_URLS[1]!] = async () =>
+      new Response("Gateway Timeout", { status: 504 });
+    nowMs += 5_000;
+    const r3 = await client.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 1000,
+      intent: "mall",
+      locale: "zh-TW",
+    });
+    expect(r3.errorMessage).toBeNull();
+    expect(r3.resolvedMirrorUrl).toBe(OVERPASS_MIRROR_URLS[2]);
+    expect(calls).toEqual([OVERPASS_MIRROR_URLS[1], OVERPASS_MIRROR_URLS[2]]);
+
+    // 4. Mirror 2 also fails with 503 (60s cooldown) -> now ALL 3 mirrors are cooling down
+    calls.length = 0;
+    mirrorBehavior[OVERPASS_MIRROR_URLS[2]!] = async () =>
+      new Response("Service Unavailable", { status: 503 });
+    nowMs += 5_000;
+    const r4 = await client.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 1000,
+      intent: "park",
+      locale: "zh-TW",
+    });
+    expect(r4.errorMessage).not.toBeNull();
+    expect(calls).toEqual([OVERPASS_MIRROR_URLS[2]]);
+
+    // 5. While ALL 3 mirrors are cooling down, a retry probes ONLY the single mirror
+    // whose cooldown expires earliest (Mirror 1: failed at t+10s + 60s = t+70s;
+    // Mirror 2: t+15s + 60s = t+75s; Mirror 0: t+0 + 120s = t+120s)
+    calls.length = 0;
+    mirrorBehavior[OVERPASS_MIRROR_URLS[1]!] = async () =>
+      new Response(JSON.stringify(SAMPLE_OVERPASS_RESPONSE), { status: 200 });
+    nowMs += 5_000;
+    const r5 = await client.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 1000,
+      intent: "subway",
+      locale: "zh-TW",
+    });
+    expect(r5.errorMessage).toBeNull();
+    expect(calls).toEqual([OVERPASS_MIRROR_URLS[1]]);
+
+    // 6. After 120s+ cooldown expires, Mirror 0 recovers cleanly when Mirror 1 fails again
+    calls.length = 0;
+    mirrorBehavior[OVERPASS_MIRROR_URLS[0]!] = async () =>
+      new Response(JSON.stringify(SAMPLE_OVERPASS_RESPONSE), { status: 200 });
+    mirrorBehavior[OVERPASS_MIRROR_URLS[1]!] = async () =>
+      new Response("Gateway Timeout", { status: 504 });
+    nowMs += Math.max(OVERPASS_COOLDOWN_RATE_LIMIT_MS, OVERPASS_COOLDOWN_FAILURE_MS) + 5_000;
+    const r6 = await client.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 2000,
+      intent: "all",
+      locale: "zh-TW",
+    });
+    expect(r6.errorMessage).toBeNull();
+    expect(r6.resolvedMirrorUrl).toBe(OVERPASS_MIRROR_URLS[0]);
+    expect(calls).toEqual([
+      OVERPASS_MIRROR_URLS[1],
+      OVERPASS_MIRROR_URLS[2],
+      OVERPASS_MIRROR_URLS[0],
+    ]);
+  });
+
+  it("persists short-TTL Overpass cache across PWA restarts, enforces 30-entry LRU eviction, expires past 10m TTL, and honors forceRefresh", async () => {
+    const rawStorage = new Map<string, string>();
+    const mockStorage: OverpassPersistentStorageLike = {
+      getItem: (key) => rawStorage.get(key) ?? null,
+      setItem: (key, value) => {
+        rawStorage.set(key, value);
+      },
+      removeItem: (key) => {
+        rawStorage.delete(key);
+      },
+    };
+
+    let nowMs = 5_000_000;
+    const fetch1 = vi.fn(async () =>
+      new Response(JSON.stringify(SAMPLE_OVERPASS_RESPONSE), { status: 200 }),
+    );
+    const client1 = new OverpassNearbyClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      persistentStorage: mockStorage,
+      nowProvider: () => nowMs,
+      fetchImpl: fetch1 as unknown as typeof fetch,
+    });
+
+    const first = await client1.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 500,
+      intent: "restaurant",
+      locale: "zh-TW",
+    });
+    expect(first.isFromCache).toBe(false);
+    expect(fetch1).toHaveBeenCalledTimes(1);
+
+    // Simulate PWA reload: brand-new client instance with empty memory cache reads persistent storage
+    nowMs += 60_000; // 1 minute later (within 10m TTL)
+    const fetch2 = vi.fn(async () =>
+      new Response(JSON.stringify(SAMPLE_OVERPASS_RESPONSE), { status: 200 }),
+    );
+    const client2 = new OverpassNearbyClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      persistentStorage: mockStorage,
+      nowProvider: () => nowMs,
+      fetchImpl: fetch2 as unknown as typeof fetch,
+    });
+
+    const hydrated = await client2.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 500,
+      intent: "restaurant",
+      locale: "zh-TW",
+    });
+    expect(hydrated.isFromCache).toBe(true);
+    expect(hydrated.items).toHaveLength(3);
+    expect(fetch2).not.toHaveBeenCalled();
+
+    // forceRefresh bypasses both memory and persistent cache
+    const forced = await client2.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 500,
+      intent: "restaurant",
+      locale: "zh-TW",
+      forceRefresh: true,
+    });
+    expect(forced.isFromCache).toBe(false);
+    expect(fetch2).toHaveBeenCalledTimes(1);
+
+    // Advancing past 10m TTL expires persistent cache cleanly
+    nowMs += OVERPASS_CACHE_TTL_MS + 1_000;
+    const fetch3 = vi.fn(async () =>
+      new Response(JSON.stringify(SAMPLE_OVERPASS_RESPONSE), { status: 200 }),
+    );
+    const client3 = new OverpassNearbyClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      persistentStorage: mockStorage,
+      nowProvider: () => nowMs,
+      fetchImpl: fetch3 as unknown as typeof fetch,
+    });
+    const expired = await client3.searchNearby({
+      anchor: [121.5225, 25.103],
+      radiusMeters: 500,
+      intent: "restaurant",
+      locale: "zh-TW",
+    });
+    expect(expired.isFromCache).toBe(false);
+    expect(fetch3).toHaveBeenCalledTimes(1);
+
+    // Verify 30-entry bounded eviction (insert 35 distinct coordinates -> oldest 5 evicted)
+    client3.clearCache();
+    for (let i = 0; i < 35; i += 1) {
+      nowMs += 1_000;
+      await client3.searchNearby({
+        anchor: [121.5 + i * 0.01, 25.1],
+        radiusMeters: 500,
+        intent: "restaurant",
+        locale: "zh-TW",
+      });
+    }
+    const storedRaw = rawStorage.get(OVERPASS_PERSISTENT_CACHE_STORAGE_KEY);
+    expect(storedRaw).toBeDefined();
+    const parsedEnvelope = JSON.parse(storedRaw!) as {
+      entries: Record<string, { cachedAtMs: number }>;
+    };
+    const keys = Object.keys(parsedEnvelope.entries);
+    expect(keys).toHaveLength(OVERPASS_PERSISTENT_CACHE_MAX_ENTRIES);
+    // Oldest key (i = 0 -> 121.500,25.100) must have been evicted, newest (i = 34 -> 121.840,25.100) retained
+    expect(keys.some((k) => k.endsWith("121.500,25.100"))).toBe(false);
+    expect(keys.some((k) => k.endsWith("121.840,25.100"))).toBe(true);
+  });
+
+  it("falls back to loaded native vector map POIs via Facade -> MapEngineCoordinator when Overpass mirrors are busy, while never triggering fallback on offline or aborted requests", async () => {
+    const anchor: [number, number] = [121.5225, 25.103];
+    const mockVectorFeatures: NativePoiRenderedFeatureLike[] = [
+      {
+        id: "v1",
+        geometry: { type: "Point", coordinates: [121.5229, 25.1034] },
+        properties: {
+          class: "restaurant",
+          subclass: "restaurant",
+          "name:zh-Hant": "士林手作烏龍麵",
+          name: "Shilin Udon",
+        },
+      },
+      {
+        id: "v2",
+        geometry: { type: "Point", coordinates: [121.524, 25.1045] },
+        properties: {
+          class: "fast_food",
+          "name:zh-Hant": "天母漢堡專門店",
+          name: "Tianmu Burgers",
+        },
+      },
+      {
+        // Duplicate title farther away -> must keep nearer v1
+        id: "v1-far",
+        geometry: { type: "Point", coordinates: [121.525, 25.106] },
+        properties: {
+          class: "restaurant",
+          "name:zh-Hant": "士林手作烏龍麵",
+        },
+      },
+      {
+        // Different intent (cafe) -> must be excluded for restaurant query
+        id: "v3",
+        geometry: { type: "Point", coordinates: [121.5227, 25.1031] },
+        properties: {
+          class: "cafe",
+          "name:zh-Hant": "巷弄黑咖啡",
+        },
+      },
+      {
+        // Beyond 500m radius (~1.5km away) -> must be excluded
+        id: "v4-far",
+        geometry: { type: "Point", coordinates: [121.538, 25.103] },
+        properties: {
+          class: "restaurant",
+          "name:zh-Hant": "超遠餐廳",
+        },
+      },
+    ];
+
+    let mockZoom = 16;
+    const mockMap: NativePoiMapLike = {
+      getStyle: () => ({
+        sources: { openmaptiles: { type: "vector" } },
+        layers: [],
+      }),
+      getSource: (id) => (id === "openmaptiles" ? {} : undefined),
+      addSource: vi.fn(),
+      getLayer: (id) => (id === NATIVE_POI_LABELS_LAYER_ID ? {} : undefined),
+      addLayer: vi.fn(),
+      setLayoutProperty: vi.fn(),
+      queryRenderedFeatures: () => mockVectorFeatures,
+      querySourceFeatures: () => [],
+      getZoom: () => mockZoom,
+    };
+
+    const nativePoiTool = new NativePoiLayerTool(
+      {
+        getMap: () => mockMap,
+        isStyleReady: () => true,
+      },
+      { initialLocale: "zh-TW" },
+    );
+
+    // Direct Layer 3 verification: filters intent, radius, deduplicates, sorts nearest-first
+    const directVectorPois = nativePoiTool.queryVisibleNearbyPois({
+      anchor,
+      radiusMeters: 500,
+      intent: "restaurant",
+      locale: "zh-TW",
+    });
+    expect(directVectorPois).toHaveLength(2);
+    expect(directVectorPois[0]!.title).toBe("士林手作烏龍麵");
+    expect(directVectorPois[0]!.isNearest).toBe(true);
+    expect(directVectorPois[1]!.title).toBe("天母漢堡專門店");
+    expect(directVectorPois[1]!.isNearest).toBe(false);
+    expect(directVectorPois[0]!.distanceMeters).toBeLessThan(
+      directVectorPois[1]!.distanceMeters,
+    );
+
+    // End-to-end 3-layer Facade orchestration: Overpass all busy (503) -> vector fallback succeeds
+    const mapCoordinator = new MapEngineCoordinator({
+      nativePoiTool,
+    });
+    vi.spyOn(mapCoordinator, "getCurrentZoom").mockImplementation(() => mockZoom);
+
+    const busyClient = new OverpassNearbyClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      persistentStorage: null,
+      isOnlineProvider: () => true,
+      fetchImpl: (async () =>
+        new Response("Service Unavailable", { status: 503 })) as unknown as typeof fetch,
+    });
+    const nearbyCoordinator = new NearbyDiscoveryCoordinator({
+      appMode: "pwa",
+      client: busyClient,
+      debounceMs: 0,
+    });
+    const facade = new WorldMapFacade({
+      appMode: "pwa",
+      mapCoordinator,
+      nearbyDiscoveryCoordinator: nearbyCoordinator,
+    });
+
+    await facade.setNearbyAnchor({
+      coordinates: anchor,
+      label: "芝山站",
+      source: "search",
+    });
+    await facade.setNearbyIntent("restaurant", { debounce: false });
+
+    const fallbackSnap = facade.getSnapshot().nearby;
+    expect(fallbackSnap.errorMessage).toBeNull();
+    expect(fallbackSnap.resultSource).toBe("map_vector_fallback");
+    expect(fallbackSnap.fallbackNotice).toContain("暫時忙碌");
+    expect(fallbackSnap.results).toHaveLength(2);
+    expect(fallbackSnap.results[0]!.title).toBe("士林手作烏龍麵");
+    expect(fallbackSnap.results[0]!.isNearest).toBe(true);
+
+    // Anti-repeat Random Pick works seamlessly on vector fallback items
+    const pick1 = facade.pickRandomNearbyPoi();
+    const pick2 = facade.pickRandomNearbyPoi();
+    expect(pick1).not.toBeNull();
+    expect(pick2).not.toBeNull();
+    expect(pick1!.id).not.toBe(pick2!.id);
+
+    // When zoomed too far out (< 14.5) and 0 vector POIs are loaded, error includes zoom-in guidance
+    mockZoom = 11.5;
+    mockVectorFeatures.length = 0;
+    await facade.setNearbyIntent("cafe", { debounce: false });
+    const zoomedOutSnap = facade.getSnapshot().nearby;
+    expect(zoomedOutSnap.resultSource).toBeNull();
+    expect(zoomedOutSnap.results).toEqual([]);
+    expect(zoomedOutSnap.errorMessage).toContain("14.5");
+
+    // Offline device MUST NOT trigger vector fallback (keeps clear offline message)
+    mockZoom = 16;
+    mockVectorFeatures.push({
+      id: "v-online-only",
+      geometry: { type: "Point", coordinates: [121.5229, 25.1034] },
+      properties: { class: "restaurant", "name:zh-Hant": "離線不該觸發" },
+    });
+    const offlineClient = new OverpassNearbyClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      persistentStorage: null,
+      isOnlineProvider: () => false,
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+    });
+    const offlineFacade = new WorldMapFacade({
+      appMode: "pwa",
+      mapCoordinator,
+      nearbyDiscoveryCoordinator: new NearbyDiscoveryCoordinator({
+        appMode: "pwa",
+        client: offlineClient,
+        debounceMs: 0,
+      }),
+    });
+    await offlineFacade.setNearbyAnchor({
+      coordinates: anchor,
+      label: "芝山站",
+      source: "search",
+    });
+    await offlineFacade.setNearbyIntent("restaurant", { debounce: false });
+    const offlineSnap = offlineFacade.getSnapshot().nearby;
+    expect(offlineSnap.resultSource).toBeNull();
+    expect(offlineSnap.results).toEqual([]);
+    expect(offlineSnap.errorMessage).toContain("無網路連線");
+
+    // Aborted in-flight request MUST NOT trigger vector fallback
+    let rejectSlow!: (err: Error) => void;
+    const abortClient = new OverpassNearbyClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      persistentStorage: null,
+      isOnlineProvider: () => true,
+      fetchImpl: (async (_url: string, init?: { signal?: AbortSignal }) =>
+        new Promise<Response>((_resolve, reject) => {
+          rejectSlow = reject;
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        })) as unknown as typeof fetch,
+    });
+    const abortCoord = new NearbyDiscoveryCoordinator({
+      appMode: "pwa",
+      client: abortClient,
+      debounceMs: 0,
+    });
+    const abortFacade = new WorldMapFacade({
+      appMode: "pwa",
+      mapCoordinator,
+      nearbyDiscoveryCoordinator: abortCoord,
+    });
+    await abortFacade.setNearbyAnchor({
+      coordinates: anchor,
+      label: "芝山站",
+      source: "search",
+    });
+    const pendingSearch = abortFacade.setNearbyIntent("restaurant", {
+      debounce: false,
+    });
+    abortFacade.clearNearbyDiscovery();
+    rejectSlow?.(new Error("should be ignored"));
+    await pendingSearch;
+    expect(abortFacade.getSnapshot().nearby.resultSource).toBeNull();
+    expect(abortFacade.getSnapshot().nearby.results).toEqual([]);
+
+    facade.dispose();
+    offlineFacade.dispose();
+    abortFacade.dispose();
   });
 });

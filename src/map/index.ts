@@ -130,6 +130,8 @@ export {
   buildNativePoiSortKeyExpression,
   buildNativePoiTextColorExpression,
   buildNativePoiDotColorExpression,
+  matchesNativePoiIntent,
+  type NativePoiRenderedFeatureLike,
   type NativePoiStyleLayerLike,
   type NativePoiMapLike,
   type NativePoiSurfaceLike,

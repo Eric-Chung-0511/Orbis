@@ -697,6 +697,10 @@ export type TranslationKey =
   | "nearby.clearButton"
   | "nearby.backToRadar"
   | "nearby.cachedBadge"
+  | "nearby.vectorFallbackBadge"
+  | "nearby.vectorFallbackNotice"
+  | "nearby.vectorFallbackRetryButton"
+  | "nearby.zoomInForFallbackHint"
   | "nearby.attribution"
   | "memory.visitLogsTitle"
   | "memory.visitCountBadge"
@@ -1272,6 +1276,8 @@ export interface NearbyPoiItem {
   readonly openingHours?: string;
 }
 
+export type NearbyResultSource = "overpass" | "map_vector_fallback" | null;
+
 export interface NearbyDiscoveryState {
   readonly isOpen: boolean;
   readonly anchor: NearbyAnchor | null;
@@ -1280,6 +1286,8 @@ export interface NearbyDiscoveryState {
   readonly activeRequestId: number;
   readonly radiusMeters: NearbyRadiusMeters;
   readonly results: readonly NearbyPoiItem[];
+  readonly resultSource: NearbyResultSource;
+  readonly fallbackNotice: string | null;
   readonly isLoading: boolean;
   readonly errorMessage: string | null;
   readonly isFromCache: boolean;

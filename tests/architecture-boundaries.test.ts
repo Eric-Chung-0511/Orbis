@@ -252,12 +252,31 @@ describe("Three-Layer Facade & OOP Architecture Boundaries (Stage 7B)", () => {
       { label: "WorkspaceDatasetManager must not import i18n", test: (t) => t.startsWith("src/i18n") },
     ]);
 
+    const snapshotCoordinatorFile = coordinatorFiles.filter((f) =>
+      f.endsWith("SnapshotExportCoordinator.ts"),
+    );
+    assertNoForbiddenImports(snapshotCoordinatorFile, [
+      { label: "SnapshotExportCoordinator must not import map tools", test: (t) => t.startsWith("src/map") },
+      { label: "SnapshotExportCoordinator must not import analytics tools", test: (t) => t.startsWith("src/analytics") },
+      { label: "SnapshotExportCoordinator must not import i18n", test: (t) => t.startsWith("src/i18n") },
+    ]);
+
+    const localeCoordinatorFile = coordinatorFiles.filter((f) =>
+      f.endsWith("LocaleCoordinator.ts"),
+    );
+    assertNoForbiddenImports(localeCoordinatorFile, [
+      { label: "LocaleCoordinator must not import map tools", test: (t) => t.startsWith("src/map") },
+      { label: "LocaleCoordinator must not import analytics tools", test: (t) => t.startsWith("src/analytics") },
+      { label: "LocaleCoordinator must not import services", test: (t) => t.startsWith("src/services") },
+    ]);
+
     const serviceBoundCoordinators = coordinatorFiles.filter(
       (f) =>
         f.endsWith("CountryIntelCoordinator.ts") ||
         f.endsWith("GeocodingCoordinator.ts") ||
         f.endsWith("LocationInspectCoordinator.ts") ||
         f.endsWith("NearbyDiscoveryCoordinator.ts") ||
+        f.endsWith("TripPlannerCoordinator.ts") ||
         f.endsWith("BookmarkCoordinator.ts") ||
         f.endsWith("PhotoIngestCoordinator.ts") ||
         f.endsWith("OsintFeedCoordinator.ts") ||
@@ -287,6 +306,32 @@ describe("Three-Layer Facade & OOP Architecture Boundaries (Stage 7B)", () => {
       { label: "Pure coordinators must not import services", test: (t) => t.startsWith("src/services") },
       { label: "Pure coordinators must not import i18n", test: (t) => t.startsWith("src/i18n") },
     ]);
+
+    // Exhaustiveness guard: every coordinator module in src/coordinators/ (excluding barrel & factory)
+    // must belong to an explicit boundary classification above so no new coordinator goes unchecked.
+    const classifiedCoordinatorFiles = new Set([
+      ...mapCoordinatorFile,
+      ...analyticsCoordinatorFile,
+      ...repoCoordinatorFile,
+      ...workspaceCoordinatorFile,
+      ...snapshotCoordinatorFile,
+      ...localeCoordinatorFile,
+      ...serviceBoundCoordinators,
+      ...pureCoordinators,
+    ]);
+    const unclassifiedCoordinators = coordinatorFiles
+      .filter(
+        (f) =>
+          !f.endsWith("/index.ts") &&
+          !f.endsWith("/storage-coordinators-factory.ts") &&
+          !classifiedCoordinatorFiles.has(f),
+      )
+      .map((f) => path.relative(ROOT_DIR, f).replace(/\\/g, "/"));
+    expect(
+      unclassifiedCoordinators,
+      `Every coordinator in src/coordinators/ must be classified in architecture-boundaries.test.ts:\n${unclassifiedCoordinators.join("\n")}`,
+    ).toEqual([]);
+    expect(classifiedCoordinatorFiles.size).toBe(24);
   });
 
   it("enforces Layer 3 Domain has zero framework or engine dependencies (zod only)", () => {

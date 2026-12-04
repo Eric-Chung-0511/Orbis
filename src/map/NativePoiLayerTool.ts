@@ -1,4 +1,12 @@
-import type { LocaleCode } from "../domain/types.ts";
+import {
+  GeodesicGeometryTool,
+  normalizeLocationCategory,
+  type Coordinates,
+  type LocaleCode,
+  type NearbyIntentCategory,
+  type NearbyPoiItem,
+  type NearbyRadiusMeters,
+} from "../domain/index.ts";
 import {
   BUILDINGS_3D_FALLBACK_SOURCE_ID,
   BUILDINGS_3D_LAYER_ID,
@@ -36,6 +44,15 @@ export interface NativePoiStyleLayerLike {
   readonly layout?: Record<string, unknown>;
 }
 
+export interface NativePoiRenderedFeatureLike {
+  readonly id?: string | number;
+  readonly geometry?: {
+    readonly type?: string;
+    readonly coordinates?: unknown;
+  };
+  readonly properties?: Readonly<Record<string, unknown>> | null;
+}
+
 export interface NativePoiMapLike {
   getStyle():
     | {
@@ -48,9 +65,156 @@ export interface NativePoiMapLike {
   getLayer(id: string): unknown;
   addLayer(layer: Record<string, unknown>, beforeId?: string): void;
   setLayoutProperty(layerId: string, name: string, value: unknown): void;
+  queryRenderedFeatures?(
+    geometry?: unknown,
+    options?: { readonly layers?: readonly string[] },
+  ): readonly NativePoiRenderedFeatureLike[];
+  querySourceFeatures?(
+    sourceId: string,
+    parameters?: { readonly sourceLayer?: string },
+  ): readonly NativePoiRenderedFeatureLike[];
+  getZoom?(): number;
   on?(type: string, layerId: string, listener: () => void): void;
   off?(type: string, layerId: string, listener: () => void): void;
   getCanvas?(): { style: { cursor: string } } | null;
+}
+
+const INTENT_VECTOR_CLASSES: Readonly<
+  Record<Exclude<NearbyIntentCategory, "all">, ReadonlySet<string>>
+> = {
+  restaurant: new Set([
+    "restaurant",
+    "fast_food",
+    "food_court",
+    "food_and_drink",
+    "bakery",
+    "bar",
+    "pub",
+    "biergarten",
+    "ice_cream",
+    "bistro",
+    "ramen",
+    "sushi",
+  ]),
+  cafe: new Set([
+    "cafe",
+    "coffee",
+    "coffee_shop",
+    "tea",
+    "bubble_tea",
+    "bakery",
+    "ice_cream",
+  ]),
+  convenience: new Set(["convenience", "grocery", "supermarket"]),
+  mall: new Set([
+    "mall",
+    "department_store",
+    "shopping_centre",
+    "shopping_mall",
+    "marketplace",
+  ]),
+  subway: new Set([
+    "railway",
+    "subway",
+    "station",
+    "subway_entrance",
+    "halt",
+    "tram_stop",
+    "bus_station",
+    "bus_stop",
+    "ferry_terminal",
+  ]),
+  park: new Set([
+    "park",
+    "garden",
+    "attraction",
+    "viewpoint",
+    "museum",
+    "monument",
+    "castle",
+    "zoo",
+    "aquarium",
+    "theme_park",
+    "playground",
+    "nature_reserve",
+  ]),
+};
+
+/**
+ * Matches OpenMapTiles `poi` vector tile `class` / `subclass` attributes
+ * against an Orbis NearbyDiscovery intent preset.
+ */
+export function matchesNativePoiIntent(
+  rawClass: string,
+  rawSubclass: string,
+  intent: NearbyIntentCategory,
+): boolean {
+  const cls = rawClass.trim().toLowerCase();
+  const sub = rawSubclass.trim().toLowerCase();
+  if (!cls && !sub) {
+    return false;
+  }
+
+  if (intent === "all") {
+    return (
+      INTENT_VECTOR_CLASSES.restaurant.has(cls) ||
+      INTENT_VECTOR_CLASSES.restaurant.has(sub) ||
+      INTENT_VECTOR_CLASSES.cafe.has(cls) ||
+      INTENT_VECTOR_CLASSES.cafe.has(sub) ||
+      INTENT_VECTOR_CLASSES.mall.has(cls) ||
+      INTENT_VECTOR_CLASSES.mall.has(sub) ||
+      INTENT_VECTOR_CLASSES.park.has(cls) ||
+      INTENT_VECTOR_CLASSES.park.has(sub) ||
+      INTENT_VECTOR_CLASSES.convenience.has(cls) ||
+      INTENT_VECTOR_CLASSES.convenience.has(sub)
+    );
+  }
+
+  const allowed = INTENT_VECTOR_CLASSES[intent];
+  return allowed.has(cls) || allowed.has(sub);
+}
+
+function extractVectorPoiTitle(
+  props: Readonly<Record<string, unknown>>,
+  locale: LocaleCode,
+): string | null {
+  const keys =
+    locale === "zh-TW"
+      ? ["name:zh-Hant", "name:zh-TW", "name:zh", "name", "name:en", "name:latin"]
+      : ["name:en", "name:latin", "name", "name:zh-Hant", "name:zh"];
+
+  for (const key of keys) {
+    const raw = props[key];
+    if (typeof raw === "string" && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  }
+  return null;
+}
+
+function extractPointCoordinates(
+  feature: NativePoiRenderedFeatureLike,
+): Coordinates | null {
+  if (feature.geometry?.type !== "Point") {
+    return null;
+  }
+  const coords = feature.geometry.coordinates;
+  if (!Array.isArray(coords) || coords.length < 2) {
+    return null;
+  }
+  const lng = Number(coords[0]);
+  const lat = Number(coords[1]);
+  if (
+    !Number.isFinite(lng) ||
+    !Number.isFinite(lat) ||
+    lng < -180 ||
+    lng > 180 ||
+    lat < -90 ||
+    lat > 90
+  ) {
+    return null;
+  }
+  return [Number(lng.toFixed(5)), Number(lat.toFixed(5))];
 }
 
 export interface NativePoiSurfaceLike {
@@ -259,6 +423,7 @@ export function buildNativePoiDotColorExpression(): unknown[] {
  */
 export class NativePoiLayerTool {
   private readonly surface: NativePoiSurfaceLike;
+  private readonly geodesicTool = new GeodesicGeometryTool();
   private enabled: boolean;
   private locale: LocaleCode;
   private cursorListenersBound = false;
@@ -322,6 +487,169 @@ export class NativePoiLayerTool {
   public initializeLayers(): void {
     this.cursorListenersBound = false;
     this.applyToMap();
+  }
+
+  /**
+   * Read-only local fallback: extracts already-loaded OpenMapTiles vector `poi`
+   * features from the current MapLibre viewport with ZERO network requests,
+   * filters by `intent` and `radiusMeters`, deduplicates by name, and returns
+   * standard nearest-first `NearbyPoiItem[]`.
+   */
+  public queryVisibleNearbyPois(params: {
+    readonly anchor: Coordinates;
+    readonly radiusMeters: NearbyRadiusMeters;
+    readonly intent: NearbyIntentCategory;
+    readonly locale: LocaleCode;
+    readonly maxResults?: number;
+  }): NearbyPoiItem[] {
+    const map = this.surface.getMap();
+    if (!map || !this.surface.isStyleReady()) {
+      return [];
+    }
+
+    const rawFeatures: NativePoiRenderedFeatureLike[] = [];
+    const activeLayers = [
+      NATIVE_POI_LABELS_LAYER_ID,
+      NATIVE_POI_DOTS_LAYER_ID,
+    ].filter((id) => Boolean(map.getLayer(id)));
+
+    if (
+      activeLayers.length > 0 &&
+      typeof map.queryRenderedFeatures === "function"
+    ) {
+      try {
+        rawFeatures.push(
+          ...map.queryRenderedFeatures(undefined, { layers: activeLayers }),
+        );
+      } catch {
+        // Ignore transient style queries
+      }
+    }
+
+    if (typeof map.querySourceFeatures === "function") {
+      try {
+        const style = map.getStyle();
+        const sourceId = this.findExistingPoiVectorSourceId(style);
+        if (sourceId && map.getSource(sourceId)) {
+          rawFeatures.push(
+            ...map.querySourceFeatures(sourceId, {
+              sourceLayer: NATIVE_POI_SOURCE_LAYER,
+            }),
+          );
+        }
+      } catch {
+        // Ignore transient tile query errors
+      }
+    }
+
+    if (rawFeatures.length === 0) {
+      return [];
+    }
+
+    const dedupedByTitle = new Map<string, NearbyPoiItem>();
+    const maxItems = Math.max(1, params.maxResults ?? 40);
+
+    for (const feature of rawFeatures) {
+      const props = feature.properties;
+      if (!props) {
+        continue;
+      }
+
+      const rawClass = typeof props["class"] === "string" ? props["class"] : "";
+      const rawSubclass =
+        typeof props["subclass"] === "string" ? props["subclass"] : "";
+      if (!matchesNativePoiIntent(rawClass, rawSubclass, params.intent)) {
+        continue;
+      }
+
+      const title = extractVectorPoiTitle(props, params.locale);
+      if (!title) {
+        continue;
+      }
+
+      const coordinates = extractPointCoordinates(feature);
+      if (!coordinates) {
+        continue;
+      }
+
+      const distanceKm = this.geodesicTool.haversineDistanceKm(
+        params.anchor,
+        coordinates,
+      );
+      if (!Number.isFinite(distanceKm)) {
+        continue;
+      }
+      const distanceMeters = Math.max(0, Math.round(distanceKm * 1000));
+      if (distanceMeters > params.radiusMeters) {
+        continue;
+      }
+
+      const osmValue = (rawSubclass || rawClass).trim() || undefined;
+      const normalized = normalizeLocationCategory(
+        undefined,
+        osmValue,
+        rawClass.trim() || undefined,
+      );
+
+      const candidate: NearbyPoiItem = {
+        id: `vec-poi-${feature.id ?? `${coordinates[0]}-${coordinates[1]}`}`,
+        title,
+        coordinates,
+        distanceMeters,
+        isNearest: false,
+        categoryLabel: normalized.label,
+        suggestedCategory: normalized.suggestedCategory,
+        intent: params.intent,
+        ...(osmValue ? { osmValue } : {}),
+      };
+
+      const dedupeKey = title.toLowerCase();
+      const existing = dedupedByTitle.get(dedupeKey);
+      if (!existing || candidate.distanceMeters < existing.distanceMeters) {
+        dedupedByTitle.set(dedupeKey, candidate);
+      }
+    }
+
+    const sorted = [...dedupedByTitle.values()]
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)
+      .slice(0, maxItems);
+
+    return sorted.map((item, idx) => ({
+      ...item,
+      isNearest: idx === 0,
+    }));
+  }
+
+  private findExistingPoiVectorSourceId(
+    style:
+      | {
+          readonly sources?: Readonly<
+            Record<string, { readonly type?: string }>
+          >;
+          readonly layers?: readonly NativePoiStyleLayerLike[];
+        }
+      | undefined,
+  ): string | null {
+    const existingPoiLayer = style?.layers?.find(
+      (layer) =>
+        layer["source-layer"] === NATIVE_POI_SOURCE_LAYER &&
+        typeof layer.source === "string" &&
+        layer.source.length > 0,
+    );
+    if (existingPoiLayer?.source) {
+      return existingPoiLayer.source;
+    }
+    if (style?.sources?.["openmaptiles"]?.type === "vector") {
+      return "openmaptiles";
+    }
+    if (style?.sources) {
+      for (const [id, source] of Object.entries(style.sources)) {
+        if (source?.type === "vector") {
+          return id;
+        }
+      }
+    }
+    return null;
   }
 
   public applyToMap(): void {

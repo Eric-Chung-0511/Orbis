@@ -304,6 +304,7 @@ export type {
   NearbyAnchorSource,
   NearbyAnchor,
   NearbyPoiItem,
+  NearbyResultSource,
   NearbyDiscoveryState,
   NearbyOverlayRenderData,
   CleanMapPngOptions,

@@ -25,7 +25,10 @@ import type {
   GeocodingResult,
   LiveCameraState,
   LocaleCode,
+  NearbyIntentCategory,
   NearbyOverlayRenderData,
+  NearbyPoiItem,
+  NearbyRadiusMeters,
   OsintOverlayRenderData,
   OsintSelectedFeature,
   OverlayWorkspaceDataset,
@@ -458,6 +461,21 @@ export class MapEngineCoordinator {
 
   public isNativePoisEnabled(): boolean {
     return this.nativePoiTool.isEnabled();
+  }
+
+  /**
+   * Queries already-loaded OpenMapTiles vector POIs from the active MapLibre
+   * viewport (zero network requests) as a local fallback when public Overpass
+   * mirrors are temporarily busy.
+   */
+  public queryVisibleNearbyPois(params: {
+    readonly anchor: Coordinates;
+    readonly radiusMeters: NearbyRadiusMeters;
+    readonly intent: NearbyIntentCategory;
+    readonly locale: LocaleCode;
+    readonly maxResults?: number;
+  }): NearbyPoiItem[] {
+    return this.nativePoiTool.queryVisibleNearbyPois(params);
   }
 
   public syncSpatialOverlay(collection: SpatialOverlayFeatureCollection): void {

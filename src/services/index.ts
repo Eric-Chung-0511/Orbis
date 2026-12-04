@@ -18,12 +18,21 @@ export type { WikipediaSummaryClientOptions } from "./geocoding/WikipediaSummary
 export {
   OverpassNearbyClient,
   OVERPASS_MAX_RESULTS,
+  OVERPASS_SERVER_LIMIT,
+  OVERPASS_QUERY_TIMEOUT_SEC,
+  OVERPASS_DEFAULT_TIMEOUT_MS,
   OVERPASS_CACHE_TTL_MS,
+  OVERPASS_COOLDOWN_RATE_LIMIT_MS,
+  OVERPASS_COOLDOWN_FAILURE_MS,
+  OVERPASS_PERSISTENT_CACHE_MAX_ENTRIES,
+  OVERPASS_PERSISTENT_CACHE_STORAGE_KEY,
 } from "./geocoding/OverpassNearbyClient.ts";
 export type {
   OverpassNearbyClientOptions,
   OverpassNearbyQueryResult,
   OverpassTransitQueryResult,
+  OverpassPersistentStorageLike,
+  OverpassMirrorHealthState,
 } from "./geocoding/OverpassNearbyClient.ts";
 export {
   OsrmRoutingClient,

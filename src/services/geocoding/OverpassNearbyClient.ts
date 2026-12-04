@@ -16,8 +16,30 @@ import { StorageAdapterFactory } from "../storage/StorageAdapterFactory.ts";
 
 export const OVERPASS_MAX_RESULTS = 40;
 export const OVERPASS_SERVER_LIMIT = 60;
-export const OVERPASS_QUERY_TIMEOUT_SEC = 12;
-export const OVERPASS_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+export const OVERPASS_QUERY_TIMEOUT_SEC = 8;
+export const OVERPASS_DEFAULT_TIMEOUT_MS = 6_500;
+export const OVERPASS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+export const OVERPASS_COOLDOWN_RATE_LIMIT_MS = 120_000; // 120s cooldown on HTTP 429
+export const OVERPASS_COOLDOWN_FAILURE_MS = 60_000; // 60s cooldown on 503/504/timeout/network
+export const OVERPASS_PERSISTENT_CACHE_MAX_ENTRIES = 30;
+export const OVERPASS_PERSISTENT_CACHE_STORAGE_KEY = "orbis.overpass.cache.v1";
+
+/**
+ * Minimal Web Storage-compatible interface for short-TTL public Overpass cache
+ * persistence across mobile PWA reloads and background evictions.
+ */
+export interface OverpassPersistentStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+export interface OverpassMirrorHealthState {
+  readonly mirrorUrl: string;
+  readonly cooldownUntilMs: number;
+  readonly lastHealthyAtMs: number;
+  readonly consecutiveFailures: number;
+}
 
 export interface OverpassNearbyClientOptions {
   readonly appMode?: AppMode;
@@ -26,6 +48,11 @@ export interface OverpassNearbyClientOptions {
   readonly proxyEndpoint?: string;
   readonly timeoutMs?: number;
   readonly cacheTtlMs?: number;
+  readonly rateLimitCooldownMs?: number;
+  readonly failureCooldownMs?: number;
+  readonly persistentCacheMaxEntries?: number;
+  readonly persistentStorageKey?: string;
+  readonly persistentStorage?: OverpassPersistentStorageLike | null;
   readonly nowProvider?: () => number;
   readonly isOnlineProvider?: () => boolean;
   readonly fetchImpl?: typeof fetch;
@@ -39,6 +66,7 @@ export interface OverpassNearbyQueryResult {
   readonly items: readonly NearbyPoiItem[];
   readonly isFromCache: boolean;
   readonly errorMessage: string | null;
+  readonly isOfflineError?: boolean;
   readonly resolvedMirrorUrl?: string;
   readonly aborted?: boolean;
 }
@@ -48,6 +76,7 @@ export interface OverpassTransitQueryResult {
   readonly busStops: readonly TransitStopItem[];
   readonly isFromCache: boolean;
   readonly errorMessage: string | null;
+  readonly isOfflineError?: boolean;
   readonly resolvedMirrorUrl?: string;
   readonly aborted?: boolean;
 }
@@ -79,6 +108,55 @@ interface CachedOverpassEntry {
   readonly items: readonly NearbyPoiItem[];
   readonly cachedAtMs: number;
   readonly resolvedMirrorUrl?: string;
+}
+
+interface PersistentCacheRecord {
+  readonly kind: "nearby" | "transit";
+  readonly cachedAtMs: number;
+  readonly resolvedMirrorUrl?: string;
+  readonly items?: readonly NearbyPoiItem[];
+  readonly railStops?: readonly TransitStopItem[];
+  readonly busStops?: readonly TransitStopItem[];
+}
+
+interface PersistentCacheEnvelope {
+  readonly version: 1;
+  readonly entries: Record<string, PersistentCacheRecord>;
+}
+
+interface MutableMirrorHealth {
+  cooldownUntilMs: number;
+  lastHealthyAtMs: number;
+  consecutiveFailures: number;
+}
+
+class OverpassHttpStatusError extends Error {
+  public readonly statusCode: number;
+
+  public constructor(statusCode: number) {
+    super(`HTTP ${statusCode}`);
+    this.name = "OverpassHttpStatusError";
+    this.statusCode = statusCode;
+  }
+}
+
+function resolveDefaultPersistentStorage(): OverpassPersistentStorageLike | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const storage = window.localStorage;
+    if (
+      storage &&
+      typeof storage.getItem === "function" &&
+      typeof storage.setItem === "function"
+    ) {
+      return storage;
+    }
+  } catch {
+    // Safari Private Browsing or sandboxed iframe may block localStorage access
+  }
+  return null;
 }
 
 function resolveElementCoordinates(
@@ -129,7 +207,9 @@ function resolveElementName(
   return null;
 }
 
-function formatOsmAddress(tags: Readonly<Record<string, string>>): string | undefined {
+function formatOsmAddress(
+  tags: Readonly<Record<string, string>>,
+): string | undefined {
   const full = tags["addr:full"]?.trim();
   if (full) {
     return full;
@@ -170,19 +250,28 @@ function resolvePrimaryOsmKeyValue(tags: Readonly<Record<string, string>>): {
   return {};
 }
 
+function extractHttpStatusCode(error: unknown): number | null {
+  if (error instanceof OverpassHttpStatusError) {
+    return error.statusCode;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const match = /\bHTTP\s+(\d{3})\b/i.exec(message);
+  if (match && match[1]) {
+    const code = Number.parseInt(match[1], 10);
+    if (Number.isFinite(code)) {
+      return code;
+    }
+  }
+  return null;
+}
+
 /**
  * Layer 3 Specialized Service Tool:
  * Free, zero-API-key nearby POI discovery client backed by multiple public
- * OpenStreetMap Overpass API mirrors with automatic sequential failover:
- *   1. https://overpass-api.de/api/interpreter
- *   2. https://overpass.kumi.systems/api/interpreter
- *   3. https://maps.mail.ru/osm/tools/overpass/api/interpreter
- *
- * Uses CORS-safelisted form POST (`application/x-www-form-urlencoded;charset=UTF-8`)
- * to avoid unnecessary `OPTIONS` preflight failures in Safari/iOS PWA, enforces
- * server-side result capping (`out center 60;`), strict SSRF allowlist validation,
- * exact Haversine nearest-first sorting, 5-minute TTL cache, and clear distinction
- * between offline devices vs temporarily busy public mirrors.
+ * OpenStreetMap Overpass API mirrors with polite sequential failover,
+ * per-mirror Circuit Breaker + sticky healthy mirror selection, mobile-friendly
+ * 6.5s timeout (`[timeout:8]`), and a bounded 10-minute persistent cache
+ * (<= 30 public OSM entries, zero user PII).
  */
 export class OverpassNearbyClient {
   private readonly appMode: AppMode;
@@ -191,6 +280,11 @@ export class OverpassNearbyClient {
   private readonly proxyEndpoint: string;
   private readonly timeoutMs: number;
   private readonly cacheTtlMs: number;
+  private readonly rateLimitCooldownMs: number;
+  private readonly failureCooldownMs: number;
+  private readonly persistentCacheMaxEntries: number;
+  private readonly persistentStorageKey: string;
+  private readonly persistentStorage: OverpassPersistentStorageLike | null;
   private readonly nowProvider: () => number;
   private readonly isOnlineProvider: () => boolean;
   private readonly fetchImpl: typeof fetch;
@@ -202,6 +296,7 @@ export class OverpassNearbyClient {
   private readonly geodesicTool = new GeodesicGeometryTool();
   private readonly cache = new Map<string, CachedOverpassEntry>();
   private readonly transitCache = new Map<string, CachedTransitEntry>();
+  private readonly mirrorHealth = new Map<string, MutableMirrorHealth>();
 
   public constructor(options: OverpassNearbyClientOptions = {}) {
     this.appMode = options.appMode ?? StorageAdapterFactory.resolveAppMode();
@@ -210,8 +305,23 @@ export class OverpassNearbyClient {
       validateOverpassUrl(u),
     );
     this.proxyEndpoint = options.proxyEndpoint ?? "/api/overpass";
-    this.timeoutMs = options.timeoutMs ?? 13_000;
+    this.timeoutMs = options.timeoutMs ?? OVERPASS_DEFAULT_TIMEOUT_MS;
     this.cacheTtlMs = options.cacheTtlMs ?? OVERPASS_CACHE_TTL_MS;
+    this.rateLimitCooldownMs =
+      options.rateLimitCooldownMs ?? OVERPASS_COOLDOWN_RATE_LIMIT_MS;
+    this.failureCooldownMs =
+      options.failureCooldownMs ?? OVERPASS_COOLDOWN_FAILURE_MS;
+    this.persistentCacheMaxEntries = Math.max(
+      1,
+      options.persistentCacheMaxEntries ??
+        OVERPASS_PERSISTENT_CACHE_MAX_ENTRIES,
+    );
+    this.persistentStorageKey =
+      options.persistentStorageKey ?? OVERPASS_PERSISTENT_CACHE_STORAGE_KEY;
+    this.persistentStorage =
+      options.persistentStorage !== undefined
+        ? options.persistentStorage
+        : resolveDefaultPersistentStorage();
     this.nowProvider = options.nowProvider ?? (() => Date.now());
     this.isOnlineProvider =
       options.isOnlineProvider ??
@@ -220,14 +330,34 @@ export class OverpassNearbyClient {
     this.hasCustomFetch = Boolean(options.fetchImpl);
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.tauriInvokeImpl = options.tauriInvokeImpl;
+
+    for (const url of this.mirrorUrls) {
+      this.mirrorHealth.set(url, {
+        cooldownUntilMs: 0,
+        lastHealthyAtMs: 0,
+        consecutiveFailures: 0,
+      });
+    }
   }
 
   public getMirrorUrls(): readonly string[] {
     return this.mirrorUrls;
   }
 
+  public getMirrorHealthSnapshot(): readonly OverpassMirrorHealthState[] {
+    return this.mirrorUrls.map((mirrorUrl) => {
+      const state = this.mirrorHealth.get(mirrorUrl);
+      return {
+        mirrorUrl,
+        cooldownUntilMs: state?.cooldownUntilMs ?? 0,
+        lastHealthyAtMs: state?.lastHealthyAtMs ?? 0,
+        consecutiveFailures: state?.consecutiveFailures ?? 0,
+      };
+    });
+  }
+
   /**
-   * Builds a lightweight, dense-urban-safe Overpass QL query with a 12-second
+   * Builds a lightweight, mobile-friendly Overpass QL query with an 8-second
    * server timeout and `out center 60;` server-side truncation so polygons are
    * reduced to center coordinates and peak-hour load stays minimal.
    */
@@ -366,8 +496,9 @@ export class OverpassNearbyClient {
   }
 
   /**
-   * Executes a nearby Overpass discovery scan with 5-minute TTL cache and
-   * automatic multi-mirror failover. Never throws unhandled rejections.
+   * Executes a nearby Overpass discovery scan with 10-minute memory + bounded
+   * persistent cache and polite sequential multi-mirror Circuit Breaker failover.
+   * Never throws unhandled rejections.
    */
   public async searchNearby(params: {
     readonly anchor: Coordinates;
@@ -394,14 +525,27 @@ export class OverpassNearbyClient {
     );
     const now = this.nowProvider();
     if (!params.forceRefresh) {
-      const cached = this.cache.get(cacheKey);
-      if (cached && now - cached.cachedAtMs < this.cacheTtlMs) {
+      const memCached = this.cache.get(cacheKey);
+      if (memCached && now - memCached.cachedAtMs < this.cacheTtlMs) {
         return {
-          items: cached.items,
+          items: memCached.items,
           isFromCache: true,
           errorMessage: null,
-          ...(cached.resolvedMirrorUrl
-            ? { resolvedMirrorUrl: cached.resolvedMirrorUrl }
+          ...(memCached.resolvedMirrorUrl
+            ? { resolvedMirrorUrl: memCached.resolvedMirrorUrl }
+            : {}),
+        };
+      }
+
+      const persisted = this.readPersistentNearbyEntry(cacheKey, now);
+      if (persisted) {
+        this.cache.set(cacheKey, persisted);
+        return {
+          items: persisted.items,
+          isFromCache: true,
+          errorMessage: null,
+          ...(persisted.resolvedMirrorUrl
+            ? { resolvedMirrorUrl: persisted.resolvedMirrorUrl }
             : {}),
         };
       }
@@ -412,6 +556,7 @@ export class OverpassNearbyClient {
         items: [],
         isFromCache: false,
         errorMessage: this.formatOfflineError(params.locale),
+        isOfflineError: true,
       };
     }
 
@@ -421,8 +566,10 @@ export class OverpassNearbyClient {
       params.intent,
     );
 
+    const candidateMirrors = this.selectMirrorsForAttempt(now);
     const mirrorErrors: string[] = [];
-    for (const mirrorUrl of this.mirrorUrls) {
+
+    for (const mirrorUrl of candidateMirrors) {
       if (params.signal?.aborted) {
         return {
           items: [],
@@ -445,16 +592,25 @@ export class OverpassNearbyClient {
             aborted: true,
           };
         }
+        const completedAt = this.nowProvider();
+        this.markMirrorHealthy(mirrorUrl, completedAt);
         const items = this.parseOverpassResponse(
           rawJson,
           params.anchor,
           params.intent,
           params.locale,
         );
-        this.cache.set(cacheKey, {
+        const entry: CachedOverpassEntry = {
           items,
-          cachedAtMs: this.nowProvider(),
+          cachedAtMs: completedAt,
           resolvedMirrorUrl: mirrorUrl,
+        };
+        this.cache.set(cacheKey, entry);
+        this.writePersistentEntry(cacheKey, {
+          kind: "nearby",
+          cachedAtMs: completedAt,
+          resolvedMirrorUrl: mirrorUrl,
+          items,
         });
         return {
           items,
@@ -471,6 +627,7 @@ export class OverpassNearbyClient {
             aborted: true,
           };
         }
+        this.markMirrorFailed(mirrorUrl, error, this.nowProvider());
         const detail = error instanceof Error ? error.message : String(error);
         mirrorErrors.push(`${mirrorUrl}: ${detail}`);
         console.warn(
@@ -488,7 +645,7 @@ export class OverpassNearbyClient {
       };
     }
 
-    // All mirrors failed — distinguish genuine device offline vs busy public mirrors
+    // All candidate mirrors failed — distinguish genuine device offline vs busy public mirrors
     const isOfflineNow = !this.isOnlineProvider();
     const message = isOfflineNow
       ? this.formatOfflineError(params.locale)
@@ -498,6 +655,7 @@ export class OverpassNearbyClient {
       items: [],
       isFromCache: false,
       errorMessage: message,
+      isOfflineError: isOfflineNow,
     };
   }
 
@@ -604,11 +762,12 @@ export class OverpassNearbyClient {
 
   /**
    * On-demand lookup for nearest MRT/rail stations & bus stops using the same
-   * free multi-mirror Overpass failover + 5-min TTL cache.
+   * free multi-mirror Overpass Circuit Breaker + 10-minute memory/persistent cache.
    */
   public async searchNearestTransitStops(params: {
     readonly coordinates: Coordinates;
     readonly locale: LocaleCode;
+    readonly forceRefresh?: boolean;
     readonly signal?: AbortSignal;
   }): Promise<OverpassTransitQueryResult> {
     if (params.signal?.aborted) {
@@ -623,17 +782,33 @@ export class OverpassNearbyClient {
 
     const cacheKey = `transit:${params.coordinates[0].toFixed(3)},${params.coordinates[1].toFixed(3)}:${params.locale}`;
     const now = this.nowProvider();
-    const cached = this.transitCache.get(cacheKey);
-    if (cached && now - cached.cachedAtMs < this.cacheTtlMs) {
-      return {
-        railStops: cached.railStops,
-        busStops: cached.busStops,
-        isFromCache: true,
-        errorMessage: null,
-        ...(cached.resolvedMirrorUrl
-          ? { resolvedMirrorUrl: cached.resolvedMirrorUrl }
-          : {}),
-      };
+    if (!params.forceRefresh) {
+      const memCached = this.transitCache.get(cacheKey);
+      if (memCached && now - memCached.cachedAtMs < this.cacheTtlMs) {
+        return {
+          railStops: memCached.railStops,
+          busStops: memCached.busStops,
+          isFromCache: true,
+          errorMessage: null,
+          ...(memCached.resolvedMirrorUrl
+            ? { resolvedMirrorUrl: memCached.resolvedMirrorUrl }
+            : {}),
+        };
+      }
+
+      const persisted = this.readPersistentTransitEntry(cacheKey, now);
+      if (persisted) {
+        this.transitCache.set(cacheKey, persisted);
+        return {
+          railStops: persisted.railStops,
+          busStops: persisted.busStops,
+          isFromCache: true,
+          errorMessage: null,
+          ...(persisted.resolvedMirrorUrl
+            ? { resolvedMirrorUrl: persisted.resolvedMirrorUrl }
+            : {}),
+        };
+      }
     }
 
     if (!this.isOnlineProvider()) {
@@ -642,13 +817,15 @@ export class OverpassNearbyClient {
         busStops: [],
         isFromCache: false,
         errorMessage: this.formatOfflineError(params.locale),
+        isOfflineError: true,
       };
     }
 
     const query = this.buildNearestTransitQuery(params.coordinates);
+    const candidateMirrors = this.selectMirrorsForAttempt(now);
     const mirrorErrors: string[] = [];
 
-    for (const mirrorUrl of this.mirrorUrls) {
+    for (const mirrorUrl of candidateMirrors) {
       if (params.signal?.aborted) {
         return {
           railStops: [],
@@ -673,16 +850,26 @@ export class OverpassNearbyClient {
             aborted: true,
           };
         }
+        const completedAt = this.nowProvider();
+        this.markMirrorHealthy(mirrorUrl, completedAt);
         const parsed = this.parseNearestTransitResponse(
           rawJson,
           params.coordinates,
           params.locale,
         );
-        this.transitCache.set(cacheKey, {
+        const entry: CachedTransitEntry = {
           railStops: parsed.railStops,
           busStops: parsed.busStops,
-          cachedAtMs: this.nowProvider(),
+          cachedAtMs: completedAt,
           resolvedMirrorUrl: mirrorUrl,
+        };
+        this.transitCache.set(cacheKey, entry);
+        this.writePersistentEntry(cacheKey, {
+          kind: "transit",
+          cachedAtMs: completedAt,
+          resolvedMirrorUrl: mirrorUrl,
+          railStops: parsed.railStops,
+          busStops: parsed.busStops,
         });
         return {
           railStops: parsed.railStops,
@@ -701,6 +888,7 @@ export class OverpassNearbyClient {
             aborted: true,
           };
         }
+        this.markMirrorFailed(mirrorUrl, error, this.nowProvider());
         const detail = error instanceof Error ? error.message : String(error);
         mirrorErrors.push(`${mirrorUrl}: ${detail}`);
       }
@@ -714,11 +902,242 @@ export class OverpassNearbyClient {
       errorMessage: isOfflineNow
         ? this.formatOfflineError(params.locale)
         : this.formatAllMirrorsBusyError(params.locale, mirrorErrors),
+      isOfflineError: isOfflineNow,
     };
   }
 
   public clearCache(): void {
     this.cache.clear();
+    this.transitCache.clear();
+    if (this.persistentStorage) {
+      try {
+        if (typeof this.persistentStorage.removeItem === "function") {
+          this.persistentStorage.removeItem(this.persistentStorageKey);
+        } else {
+          this.persistentStorage.setItem(
+            this.persistentStorageKey,
+            JSON.stringify({ version: 1, entries: {} }),
+          );
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }
+
+  private selectMirrorsForAttempt(nowMs: number): string[] {
+    const healthy: Array<{
+      readonly url: string;
+      readonly originalIndex: number;
+      readonly lastHealthyAtMs: number;
+    }> = [];
+    const cooling: Array<{
+      readonly url: string;
+      readonly originalIndex: number;
+      readonly cooldownUntilMs: number;
+    }> = [];
+
+    this.mirrorUrls.forEach((url, index) => {
+      const state = this.mirrorHealth.get(url);
+      const cooldownUntilMs = state?.cooldownUntilMs ?? 0;
+      const lastHealthyAtMs = state?.lastHealthyAtMs ?? 0;
+      if (cooldownUntilMs <= nowMs) {
+        healthy.push({ url, originalIndex: index, lastHealthyAtMs });
+      } else {
+        cooling.push({ url, originalIndex: index, cooldownUntilMs });
+      }
+    });
+
+    if (healthy.length > 0) {
+      // Sticky healthy mirror first (most recent success), then preserve default mirror order
+      healthy.sort((a, b) => {
+        if (b.lastHealthyAtMs !== a.lastHealthyAtMs) {
+          return b.lastHealthyAtMs - a.lastHealthyAtMs;
+        }
+        return a.originalIndex - b.originalIndex;
+      });
+      return healthy.map((entry) => entry.url);
+    }
+
+    // All mirrors are currently cooling down: gently probe only the single mirror
+    // whose cooldown expires earliest so we never permanently lock out or flood mirrors.
+    cooling.sort((a, b) => {
+      if (a.cooldownUntilMs !== b.cooldownUntilMs) {
+        return a.cooldownUntilMs - b.cooldownUntilMs;
+      }
+      return a.originalIndex - b.originalIndex;
+    });
+    return cooling[0] ? [cooling[0].url] : [];
+  }
+
+  private markMirrorHealthy(mirrorUrl: string, nowMs: number): void {
+    const current = this.mirrorHealth.get(mirrorUrl);
+    if (current) {
+      current.cooldownUntilMs = 0;
+      current.lastHealthyAtMs = nowMs;
+      current.consecutiveFailures = 0;
+    } else {
+      this.mirrorHealth.set(mirrorUrl, {
+        cooldownUntilMs: 0,
+        lastHealthyAtMs: nowMs,
+        consecutiveFailures: 0,
+      });
+    }
+  }
+
+  private markMirrorFailed(
+    mirrorUrl: string,
+    error: unknown,
+    nowMs: number,
+  ): void {
+    const statusCode = extractHttpStatusCode(error);
+    const cooldownDuration =
+      statusCode === 429 ? this.rateLimitCooldownMs : this.failureCooldownMs;
+    const current = this.mirrorHealth.get(mirrorUrl);
+    if (current) {
+      current.cooldownUntilMs = nowMs + cooldownDuration;
+      current.consecutiveFailures += 1;
+    } else {
+      this.mirrorHealth.set(mirrorUrl, {
+        cooldownUntilMs: nowMs + cooldownDuration,
+        lastHealthyAtMs: 0,
+        consecutiveFailures: 1,
+      });
+    }
+  }
+
+  private readPersistentEnvelope(): PersistentCacheEnvelope {
+    if (!this.persistentStorage) {
+      return { version: 1, entries: {} };
+    }
+    try {
+      const raw = this.persistentStorage.getItem(this.persistentStorageKey);
+      if (!raw) {
+        return { version: 1, entries: {} };
+      }
+      const parsed = JSON.parse(raw) as Partial<PersistentCacheEnvelope> | null;
+      if (
+        !parsed ||
+        parsed.version !== 1 ||
+        typeof parsed.entries !== "object" ||
+        parsed.entries === null
+      ) {
+        return { version: 1, entries: {} };
+      }
+      return {
+        version: 1,
+        entries: { ...parsed.entries },
+      };
+    } catch {
+      return { version: 1, entries: {} };
+    }
+  }
+
+  private readPersistentNearbyEntry(
+    cacheKey: string,
+    nowMs: number,
+  ): CachedOverpassEntry | null {
+    const envelope = this.readPersistentEnvelope();
+    const record = envelope.entries[cacheKey];
+    if (
+      !record ||
+      record.kind !== "nearby" ||
+      typeof record.cachedAtMs !== "number" ||
+      !Array.isArray(record.items)
+    ) {
+      return null;
+    }
+    if (nowMs - record.cachedAtMs >= this.cacheTtlMs) {
+      return null;
+    }
+    return {
+      items: record.items,
+      cachedAtMs: record.cachedAtMs,
+      ...(record.resolvedMirrorUrl
+        ? { resolvedMirrorUrl: record.resolvedMirrorUrl }
+        : {}),
+    };
+  }
+
+  private readPersistentTransitEntry(
+    cacheKey: string,
+    nowMs: number,
+  ): CachedTransitEntry | null {
+    const envelope = this.readPersistentEnvelope();
+    const record = envelope.entries[cacheKey];
+    if (
+      !record ||
+      record.kind !== "transit" ||
+      typeof record.cachedAtMs !== "number" ||
+      !Array.isArray(record.railStops) ||
+      !Array.isArray(record.busStops)
+    ) {
+      return null;
+    }
+    if (nowMs - record.cachedAtMs >= this.cacheTtlMs) {
+      return null;
+    }
+    return {
+      railStops: record.railStops,
+      busStops: record.busStops,
+      cachedAtMs: record.cachedAtMs,
+      ...(record.resolvedMirrorUrl
+        ? { resolvedMirrorUrl: record.resolvedMirrorUrl }
+        : {}),
+    };
+  }
+
+  private writePersistentEntry(
+    cacheKey: string,
+    record: PersistentCacheRecord,
+  ): void {
+    if (!this.persistentStorage) {
+      return;
+    }
+    try {
+      const nowMs = this.nowProvider();
+      const envelope = this.readPersistentEnvelope();
+      const freshEntries: Array<[string, PersistentCacheRecord]> = [];
+
+      for (const [key, entry] of Object.entries(envelope.entries)) {
+        if (key === cacheKey) {
+          continue;
+        }
+        if (
+          entry &&
+          typeof entry.cachedAtMs === "number" &&
+          nowMs - entry.cachedAtMs < this.cacheTtlMs
+        ) {
+          freshEntries.push([key, entry]);
+        }
+      }
+
+      freshEntries.push([cacheKey, record]);
+
+      // Enforce strict entry cap by evicting oldest cachedAtMs entries first
+      if (freshEntries.length > this.persistentCacheMaxEntries) {
+        freshEntries.sort((a, b) => a[1].cachedAtMs - b[1].cachedAtMs);
+        freshEntries.splice(
+          0,
+          freshEntries.length - this.persistentCacheMaxEntries,
+        );
+      }
+
+      const nextEntries: Record<string, PersistentCacheRecord> = {};
+      for (const [key, entry] of freshEntries) {
+        nextEntries[key] = entry;
+      }
+
+      this.persistentStorage.setItem(
+        this.persistentStorageKey,
+        JSON.stringify({
+          version: 1,
+          entries: nextEntries,
+        }),
+      );
+    } catch {
+      // Gracefully ignore storage quota or Safari Private Browsing failures
+    }
   }
 
   private buildCacheKey(
@@ -828,7 +1247,11 @@ export class OverpassNearbyClient {
     const controller = new AbortController();
     const onExternalAbort = () => controller.abort();
     externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
     try {
       // In direct browser mode (PWA / Viewer), use a strictly CORS-safelisted simple form POST
       // with zero non-safelisted headers so Safari/iOS skips the OPTIONS preflight request.
@@ -852,9 +1275,16 @@ export class OverpassNearbyClient {
           });
 
       if (response.status !== 200) {
-        throw new Error(`HTTP ${response.status}`);
+        throw new OverpassHttpStatusError(response.status);
       }
       return (await response.json()) as unknown;
+    } catch (error) {
+      if (timedOut && !externalSignal?.aborted) {
+        throw new Error(
+          `Overpass mirror timed out after ${this.timeoutMs}ms.`,
+        );
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
       externalSignal?.removeEventListener("abort", onExternalAbort);
