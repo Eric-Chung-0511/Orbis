@@ -116,6 +116,8 @@ export class SnapshotAssembler {
       rightDrawerTab: state.rightDrawerTab,
       countryIntel: state.countryIntel,
       bookmarks: coordinators.bookmarkCoordinator.getBookmarks(),
+      searchHistory:
+        coordinators.geocodingCoordinator.getSearchHistory?.() ?? [],
       draftLocationPrefill: state.draftLocationPrefill,
       isReverseGeocoding: state.isReverseGeocoding,
       isExportingPng: state.isExportingPng,

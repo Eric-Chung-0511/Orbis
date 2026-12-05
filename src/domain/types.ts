@@ -301,6 +301,9 @@ export type TranslationKey =
   | "search.flyHere"
   | "search.addAsPlace"
   | "search.keyboardHint"
+  | "search.recentTitle"
+  | "search.clearHistory"
+  | "search.removeHistoryItemAria"
   | "editor.autoFillingAddress"
   | "bookmarks.button"
   | "bookmarks.title"
@@ -1225,6 +1228,16 @@ export interface GeocodingResult {
 }
 
 /**
+ * Local-only recent place search history item (capped at 10 entries on-device).
+ */
+export interface SearchHistoryEntry {
+  readonly id: string;
+  readonly query: string;
+  readonly result: GeocodingResult;
+  readonly searchedAtIso: string;
+}
+
+/**
  * Auto-filled address fields obtained via background reverse geocoding
  * when picking coordinates on the map or inspecting any building.
  */
@@ -2076,6 +2089,7 @@ export interface WorldMapSnapshot {
   readonly rightDrawerTab: RightDrawerTab;
   readonly countryIntel: CountryIntelState;
   readonly bookmarks: readonly CameraBookmark[];
+  readonly searchHistory: readonly SearchHistoryEntry[];
   readonly draftLocationPrefill: ReverseGeocodingPrefill | null;
   readonly isReverseGeocoding: boolean;
   readonly isExportingPng: boolean;

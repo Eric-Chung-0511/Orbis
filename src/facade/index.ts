@@ -137,6 +137,7 @@ export type {
   FullWorkspaceBackupBundle,
   GeocodingFeatureType,
   GeocodingResult,
+  SearchHistoryEntry,
   ImportColumnMapping,
   ImportCommitResult,
   ImportDatasetRequest,

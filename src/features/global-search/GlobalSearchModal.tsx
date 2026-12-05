@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import {
+  Clock,
   Loader2,
   MapPin,
   Navigation,
   Plus,
   Search,
+  Trash2,
   WifiOff,
   X,
 } from "lucide-react";
@@ -25,7 +27,7 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const searchSeqRef = useRef(0);
   const facade = useWorldMapFacade();
-  const { translations, isReadOnly } = useWorldMapSnapshot();
+  const { translations, isReadOnly, searchHistory } = useWorldMapSnapshot();
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<readonly GeocodingResult[]>([]);
@@ -88,16 +90,21 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
     return null;
   }
 
-  const handleFlyTo = (result: GeocodingResult) => {
-    facade.flyToGeocodingResult(result);
+  const isShowingHistory = query.trim().length < 2;
+  const activeListLength = isShowingHistory
+    ? searchHistory.length
+    : results.length;
+
+  const handleFlyTo = (result: GeocodingResult, rawQuery?: string) => {
+    facade.flyToGeocodingResult(result, rawQuery ?? query.trim());
     onClose();
   };
 
-  const handleAddAsPlace = (result: GeocodingResult) => {
+  const handleAddAsPlace = (result: GeocodingResult, rawQuery?: string) => {
     if (isReadOnly) {
       return;
     }
-    facade.openCreateDraftFromGeocodingResult(result);
+    facade.openCreateDraftFromGeocodingResult(result, rawQuery ?? query.trim());
     onClose();
   };
 
@@ -107,19 +114,27 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
       onClose();
       return;
     }
-    if (event.key === "ArrowDown" && results.length > 0) {
+    if (event.key === "ArrowDown" && activeListLength > 0) {
       event.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % results.length);
+      setActiveIndex((prev) => (prev + 1) % activeListLength);
       return;
     }
-    if (event.key === "ArrowUp" && results.length > 0) {
+    if (event.key === "ArrowUp" && activeListLength > 0) {
       event.preventDefault();
-      setActiveIndex((prev) => (prev - 1 + results.length) % results.length);
+      setActiveIndex(
+        (prev) => (prev - 1 + activeListLength) % activeListLength,
+      );
       return;
     }
-    if (event.key === "Enter" && results[activeIndex]) {
-      event.preventDefault();
-      handleFlyTo(results[activeIndex]!);
+    if (event.key === "Enter") {
+      if (isShowingHistory && searchHistory[activeIndex]) {
+        event.preventDefault();
+        const entry = searchHistory[activeIndex]!;
+        handleFlyTo(entry.result, entry.query);
+      } else if (!isShowingHistory && results[activeIndex]) {
+        event.preventDefault();
+        handleFlyTo(results[activeIndex]!, query.trim());
+      }
     }
   };
 
@@ -179,9 +194,103 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
               <span>{searchError}</span>
             </div>
           ) : query.trim().length < 2 ? (
-            <p className="px-3 py-8 text-center text-xs text-slate-400">
-              {translations["search.emptyHint"]}
-            </p>
+            searchHistory.length > 0 ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-0.5">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-400">
+                    <Clock className="h-3.5 w-3.5 text-sky-400" />
+                    <span>{translations["search.recentTitle"]}</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="search-clear-history-button"
+                    onClick={() => {
+                      facade.clearSearchHistory();
+                      setActiveIndex(0);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>{translations["search.clearHistory"]}</span>
+                  </button>
+                </div>
+
+                <ul data-testid="search-history-list" className="space-y-1">
+                  {searchHistory.map((entry, idx) => {
+                    const isActive = idx === activeIndex;
+                    const item = entry.result;
+                    return (
+                      <li
+                        key={entry.id}
+                        data-testid="search-history-item"
+                        onMouseEnter={() => setActiveIndex(idx)}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${
+                          isActive
+                            ? "border-sky-400/40 bg-sky-500/12"
+                            : "border-transparent hover:bg-slate-800/70"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleFlyTo(item, entry.query)}
+                          className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                        >
+                          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-semibold text-slate-100">
+                                {item.title}
+                              </span>
+                              <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
+                                {item.countryCode}
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block truncate text-[11px] text-slate-400">
+                              {item.subtitle ||
+                                `${item.lat.toFixed(3)}, ${item.lng.toFixed(3)}`}
+                            </span>
+                          </span>
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAddAsPlace(item, entry.query)
+                              }
+                              title={translations["search.addAsPlace"]}
+                              aria-label={translations["search.addAsPlace"]}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 hover:text-white"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            data-testid="search-history-remove-button"
+                            onClick={() =>
+                              facade.removeSearchHistoryItem(entry.id)
+                            }
+                            title={translations["search.removeHistoryItemAria"]}
+                            aria-label={
+                              translations["search.removeHistoryItemAria"]
+                            }
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-rose-300"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : (
+              <p className="px-3 py-8 text-center text-xs text-slate-400">
+                {translations["search.emptyHint"]}
+              </p>
+            )
           ) : isSearching && results.length === 0 ? (
             <p className="px-3 py-8 text-center text-xs text-slate-400">
               {translations["search.searching"]}

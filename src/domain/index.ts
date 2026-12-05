@@ -314,6 +314,7 @@ export type {
   CountryIntelState,
   GeocodingFeatureType,
   GeocodingResult,
+  SearchHistoryEntry,
   ReverseGeocodingPrefill,
   MapRenderedFeatureHint,
   InspectedLocationSource,

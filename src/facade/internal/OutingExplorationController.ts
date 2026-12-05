@@ -165,8 +165,22 @@ export class OutingExplorationController {
     return undefined;
   }
 
-  public flyToGeocodingResult(result: GeocodingResult): void {
+  public flyToGeocodingResult(result: GeocodingResult, query?: string): void {
+    this.ctx.coordinators.geocodingCoordinator.recordSearchHistory?.(
+      result,
+      query,
+    );
     this.inspectGeocodingResult(result);
+  }
+
+  public removeSearchHistoryItem(id: string): void {
+    this.ctx.coordinators.geocodingCoordinator.removeSearchHistoryItem?.(id);
+    this.ctx.publish();
+  }
+
+  public clearSearchHistory(): void {
+    this.ctx.coordinators.geocodingCoordinator.clearSearchHistory?.();
+    this.ctx.publish();
   }
 
   public inspectGeocodingResult(result: GeocodingResult): void {
@@ -490,9 +504,13 @@ export class OutingExplorationController {
     this.ctx.publish();
   }
 
-  public openCreateDraftFromGeocodingResult(result: GeocodingResult): void {
+  public openCreateDraftFromGeocodingResult(
+    result: GeocodingResult,
+    query?: string,
+  ): void {
     this.ctx.assertStudioMode("openCreateDraftFromGeocodingResult");
     const { coordinators, state } = this.ctx;
+    coordinators.geocodingCoordinator.recordSearchHistory?.(result, query);
     this.ctx.clearErrors();
     state.inspectionSequence += 1;
     state.inspectedLocation = null;

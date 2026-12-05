@@ -779,8 +779,16 @@ export class WorldMapFacade {
     return this.outingExploration.searchGlobalPlaces(query, options);
   }
 
-  public flyToGeocodingResult(result: GeocodingResult): void {
-    this.outingExploration.flyToGeocodingResult(result);
+  public flyToGeocodingResult(result: GeocodingResult, query?: string): void {
+    this.outingExploration.flyToGeocodingResult(result, query);
+  }
+
+  public removeSearchHistoryItem(id: string): void {
+    this.outingExploration.removeSearchHistoryItem(id);
+  }
+
+  public clearSearchHistory(): void {
+    this.outingExploration.clearSearchHistory();
   }
 
   public inspectGeocodingResult(result: GeocodingResult): void {
@@ -909,9 +917,12 @@ export class WorldMapFacade {
     this.outingExploration.openFullEditorFromInspectedLocation();
   }
 
-  public openCreateDraftFromGeocodingResult(result: GeocodingResult): void {
+  public openCreateDraftFromGeocodingResult(
+    result: GeocodingResult,
+    query?: string,
+  ): void {
     this.assertStudioMode("openCreateDraftFromGeocodingResult");
-    this.outingExploration.openCreateDraftFromGeocodingResult(result);
+    this.outingExploration.openCreateDraftFromGeocodingResult(result, query);
   }
 
   // ---- Camera Bookmarks & Clean PNG Capture ----
