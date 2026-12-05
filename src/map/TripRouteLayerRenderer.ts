@@ -1,6 +1,9 @@
 import type { GeoJSONSource } from "maplibre-gl";
 import type { TripOverlayRenderData } from "../domain/types.ts";
-import { CUSTOM_LAYER_ID_PREFIX } from "./map-config.ts";
+import {
+  CUSTOM_LAYER_ID_PREFIX,
+  resolveBasemapTextFont,
+} from "./map-config.ts";
 import type { MapSurface } from "./MapSurface.ts";
 
 export const TRIP_ROUTE_LINE_SOURCE_ID = `${CUSTOM_LAYER_ID_PREFIX}trip-route-line-src`;
@@ -110,6 +113,7 @@ export class TripRouteLayerRenderer {
         type: "symbol",
         source: TRIP_STOPS_SOURCE_ID,
         layout: {
+          "text-font": resolveBasemapTextFont(map),
           "text-field": ["to-string", ["get", "order"]],
           "text-size": 11.5,
           "text-allow-overlap": true,

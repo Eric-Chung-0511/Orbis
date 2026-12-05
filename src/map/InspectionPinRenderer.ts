@@ -1,6 +1,9 @@
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import type { Coordinates } from "../domain/place-schema.ts";
-import { LOCAL_IDEOGRAPH_FONT_FAMILY } from "./map-config.ts";
+import {
+  LOCAL_IDEOGRAPH_FONT_FAMILY,
+  resolveBasemapTextFont,
+} from "./map-config.ts";
 import type { MapSurface } from "./MapSurface.ts";
 
 export const INSPECTION_PIN_SOURCE_ID = "my-world-map-inspection-pin";
@@ -101,6 +104,7 @@ export class InspectionPinRenderer {
         type: "symbol",
         source: INSPECTION_PIN_SOURCE_ID,
         layout: {
+          "text-font": resolveBasemapTextFont(map),
           "text-field": ["get", "label"],
           "text-size": 12.5,
           "text-offset": [0, -1.65],

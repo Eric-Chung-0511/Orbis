@@ -3,6 +3,7 @@ import {
   OVERPASS_MIRROR_URLS,
   computeTravelEstimate,
   normalizeLocationCategory,
+  resolveLocalizedOsmName,
   validateOverpassUrl,
   type AppMode,
   type Coordinates,
@@ -179,32 +180,7 @@ function resolveElementName(
   tags: Readonly<Record<string, string>>,
   locale: LocaleCode,
 ): string | null {
-  const candidates =
-    locale === "zh-TW"
-      ? [
-          tags["name:zh-Hant"],
-          tags["name:zh-TW"],
-          tags["name:zh"],
-          tags["name"],
-          tags["brand:zh"],
-          tags["brand"],
-          tags["name:en"],
-        ]
-      : [
-          tags["name:en"],
-          tags["name"],
-          tags["brand:en"],
-          tags["brand"],
-          tags["name:zh-Hant"],
-          tags["name:zh"],
-        ];
-
-  for (const raw of candidates) {
-    if (typeof raw === "string" && raw.trim().length > 0) {
-      return raw.trim();
-    }
-  }
-  return null;
+  return resolveLocalizedOsmName(tags, locale);
 }
 
 function formatOsmAddress(

@@ -158,12 +158,9 @@ describe("Native Map POIs (Layer 3 NativePoiLayerTool & MapEngineCoordinator)", 
     // Verify Traditional Chinese text-field priority and collision avoidance
     const layout = labelLayer?.["layout"] as Record<string, unknown>;
     expect(layout["visibility"]).toBe("visible");
-    expect(layout["text-field"]).toEqual([
-      "coalesce",
-      ["get", "name:zh-Hant"],
-      ["get", "name:zh"],
-      ["get", "name"],
-    ]);
+    expect(layout["text-field"]).toEqual(
+      buildNativePoiTextFieldExpression("zh-TW"),
+    );
     expect(layout["text-allow-overlap"]).toBe(false);
     expect(layout["text-ignore-placement"]).toBe(false);
     expect(layout["symbol-sort-key"]).toBeDefined();

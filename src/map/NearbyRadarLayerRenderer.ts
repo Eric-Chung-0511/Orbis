@@ -4,6 +4,7 @@ import type {
   Map as MapLibreMap,
 } from "maplibre-gl";
 import type { NearbyOverlayRenderData } from "../domain/types.ts";
+import { resolveBasemapTextFont } from "./map-config.ts";
 import type { MapSurface } from "./MapSurface.ts";
 
 export const NEARBY_RADIUS_SOURCE_ID = "my-world-map-nearby-radius";
@@ -189,6 +190,7 @@ export class NearbyRadarLayerRenderer {
         source: NEARBY_PINS_SOURCE_ID,
         minzoom: 12.5,
         layout: {
+          "text-font": resolveBasemapTextFont(map),
           "text-field": ["get", "title"],
           "text-size": 11,
           "text-offset": [0, 1.3],

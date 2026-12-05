@@ -134,20 +134,20 @@ describe("OpenFreeMap Dark Vector Basemap & MapLanguageLocalizer", () => {
     expect(LOCAL_IDEOGRAPH_FONT_FAMILY).toContain("Microsoft JhengHei");
   });
 
-  it("builds strict coalesce expressions prioritizing Traditional Chinese for zh-TW and English for en", () => {
+  it("builds smart zh-TW expressions preserving English-speaking countries while localizing non-English regions to Traditional Chinese, and English coalesce for en", () => {
     const fakeSurface: LocalizableSurfaceLike = {
       getMap: () => null,
       isStyleReady: () => false,
     };
     const localizer = new MapLanguageLocalizer(fakeSurface);
 
-    expect(localizer.buildLocalizedTextFieldExpression("zh-TW")).toEqual([
-      "coalesce",
-      ["get", "name:zh-Hant"],
-      ["get", "name:zh-TW"],
-      ["get", "name:zh"],
-      ["get", "name"],
-    ]);
+    const zhExpr = localizer.buildLocalizedTextFieldExpression("zh-TW");
+    expect(zhExpr[0]).toBe("case");
+    expect(JSON.stringify(zhExpr)).toContain('"US"');
+    expect(JSON.stringify(zhExpr)).toContain('"Paris","巴黎"');
+    expect(JSON.stringify(zhExpr)).toContain('"东京","東京"');
+    expect(JSON.stringify(zhExpr)).toContain('"name:zh-Hant"');
+    expect(zhExpr[zhExpr.length - 1]).toEqual(["get", "name"]);
 
     expect(localizer.buildLocalizedTextFieldExpression("en")).toEqual([
       "coalesce",

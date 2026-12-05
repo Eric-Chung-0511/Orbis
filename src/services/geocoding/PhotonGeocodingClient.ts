@@ -1,5 +1,8 @@
 import {
   classifyGeocodingFeatureType,
+  isEnglishSpeakingCountry,
+  isTraditionalChineseCountry,
+  localizeGeocodingTextForCountry,
   resolveCountryCodeFromLocation,
   validateGeocodingUrl,
   type AppMode,
@@ -283,7 +286,7 @@ export class PhotonGeocodingClient {
       format: "jsonv2",
       addressdetails: "1",
       limit: String(Math.max(1, Math.min(10, limit))),
-      "accept-language": locale === "zh-TW" ? "zh-TW,en" : "en",
+      "accept-language": locale === "zh-TW" ? "zh-TW,zh-Hant,zh,en" : "en",
     });
     if (isValidBiasCenter(biasCenter)) {
       const [lng, lat] = biasCenter;
@@ -320,7 +323,7 @@ export class PhotonGeocodingClient {
       zoom: "18",
       format: "jsonv2",
       addressdetails: "1",
-      "accept-language": locale === "zh-TW" ? "zh-TW,en" : "en",
+      "accept-language": locale === "zh-TW" ? "zh-TW,zh-Hant,zh,en" : "en",
     });
     return validateGeocodingUrl(
       `https://nominatim.openstreetmap.org/reverse?${params.toString()}`,
@@ -348,7 +351,9 @@ export class PhotonGeocodingClient {
       const rawJson = await this.fetchJson(photonUrl);
       const parsed = this.parsePhotonResponse(rawJson as PhotonResponseRaw);
       if (parsed.length > 0) {
-        return parsed.slice(0, limit);
+        return parsed
+          .slice(0, limit)
+          .map((item) => this.localizeGeocodingResult(item, locale));
       }
     } catch (photonError) {
       console.warn(
@@ -364,7 +369,9 @@ export class PhotonGeocodingClient {
       options.biasCenter,
     );
     const rawFallback = await this.fetchJson(nominatimUrl);
-    return this.parseNominatimSearchResponse(rawFallback).slice(0, limit);
+    return this.parseNominatimSearchResponse(rawFallback)
+      .slice(0, limit)
+      .map((item) => this.localizeGeocodingResult(item, locale));
   }
 
   public async reverse(
@@ -380,12 +387,17 @@ export class PhotonGeocodingClient {
       const parsed = this.parsePhotonResponse(rawJson as PhotonResponseRaw);
       const rawFeature = (rawJson as PhotonResponseRaw)?.features?.[0];
       if (parsed[0]) {
-        const hit = parsed[0];
-        const district = (
+        const hit = this.localizeGeocodingResult(parsed[0], locale);
+        const rawDistrict = (
           rawFeature?.properties?.district ??
           rawFeature?.properties?.locality ??
           ""
         ).trim();
+        const district = localizeGeocodingTextForCountry(
+          rawDistrict,
+          hit.countryCode,
+          locale,
+        );
         photonCandidate = {
           title: hit.title,
           ...(hit.address ? { address: hit.address } : {}),
@@ -404,7 +416,13 @@ export class PhotonGeocodingClient {
             rawFeature?.properties?.housenumber ||
             rawFeature?.properties?.street,
         );
-        if (hasSpecificBuildingInfo) {
+        const needsZhTwForeignUpgrade =
+          locale === "zh-TW" &&
+          Boolean(hit.countryCode) &&
+          !isEnglishSpeakingCountry(hit.countryCode) &&
+          !isTraditionalChineseCountry(hit.countryCode);
+
+        if (hasSpecificBuildingInfo && !needsZhTwForeignUpgrade) {
           return photonCandidate;
         }
       }
@@ -418,16 +436,22 @@ export class PhotonGeocodingClient {
     try {
       const nominatimUrl = this.buildNominatimReverseUrl(lng, lat, locale);
       const rawFallback = (await this.fetchJson(nominatimUrl)) as NominatimItemRaw;
-      const normalized = this.parseNominatimItem(rawFallback, 0);
-      if (!normalized) {
+      const parsedItem = this.parseNominatimItem(rawFallback, 0);
+      if (!parsedItem) {
         return photonCandidate;
       }
-      const district = (
+      const normalized = this.localizeGeocodingResult(parsedItem, locale);
+      const rawDistrict = (
         rawFallback.address?.suburb ??
         rawFallback.address?.city_district ??
         rawFallback.address?.district ??
         ""
       ).trim();
+      const district = localizeGeocodingTextForCountry(
+        rawDistrict,
+        normalized.countryCode,
+        locale,
+      );
       return {
         title: normalized.title,
         ...(normalized.address ? { address: normalized.address } : {}),
@@ -444,6 +468,34 @@ export class PhotonGeocodingClient {
     } catch {
       return photonCandidate;
     }
+  }
+
+  private localizeGeocodingResult(
+    item: GeocodingResult,
+    locale: LocaleCode,
+  ): GeocodingResult {
+    if (locale !== "zh-TW" || isEnglishSpeakingCountry(item.countryCode)) {
+      return item;
+    }
+    const loc = (value: string): string =>
+      localizeGeocodingTextForCountry(value, item.countryCode, locale);
+    const locCommaList = (value: string): string =>
+      value
+        .split(",")
+        .map((segment) => loc(segment))
+        .filter((segment) => segment.length > 0)
+        .join(", ");
+
+    return {
+      ...item,
+      title: loc(item.title),
+      subtitle: item.subtitle ? locCommaList(item.subtitle) : item.subtitle,
+      ...(item.address ? { address: locCommaList(item.address) } : {}),
+      city: loc(item.city),
+      ...(item.stateOrRegion
+        ? { stateOrRegion: loc(item.stateOrRegion) }
+        : {}),
+    };
   }
 
   public parsePhotonResponse(raw: PhotonResponseRaw): GeocodingResult[] {

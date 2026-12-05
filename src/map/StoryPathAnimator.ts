@@ -1,5 +1,6 @@
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import type { StoryOverlayRenderData } from "../domain/types.ts";
+import { resolveBasemapTextFont } from "./map-config.ts";
 import type { MapSurface } from "./MapSurface.ts";
 
 export const STORY_COMPLETED_SOURCE_ID = "my-world-map-story-completed-source";
@@ -346,6 +347,7 @@ export class StoryPathAnimator {
         type: "symbol",
         source: STORY_STOPS_SOURCE_ID,
         layout: {
+          "text-font": resolveBasemapTextFont(map),
           "text-field": ["get", "stopNumber"],
           "text-size": 11,
           "text-allow-overlap": true,

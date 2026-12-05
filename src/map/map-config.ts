@@ -12,10 +12,64 @@ export const MAP_BASEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
 export const WORLD_COUNTRIES_GEOJSON_URL = "/geo/world-countries.geojson";
 
 /**
- * Local CJK font fallback stack preventing missing glyph boxes on Traditional Chinese labels.
+ * Local CJK/Japanese/Korean font fallback stack preventing missing glyph tofu
+ * boxes on Traditional Chinese, Japanese Hiragana/Katakana, and Korean Hangul
+ * labels across macOS/iOS WKWebView, Safari, Chrome, and Windows.
  */
 export const LOCAL_IDEOGRAPH_FONT_FAMILY =
-  "'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif";
+  "'Hiragino Sans', 'PingFang TC', 'Apple SD Gothic Neo', 'Noto Sans TC', 'Noto Sans JP', 'Noto Sans KR', 'Microsoft JhengHei', sans-serif";
+
+/**
+ * Canonical glyph font stack hosted by OpenFreeMap styles (`tiles.openfreemap.org`).
+ */
+export const DEFAULT_BASEMAP_TEXT_FONT: readonly string[] = [
+  "Noto Sans Regular",
+];
+
+/**
+ * Resolves the active basemap's hosted symbol `text-font` stack so custom symbol
+ * layers avoid MapLibre's unhosted default (`Open Sans Regular`) and inherit the
+ * basemap's native macOS/iOS CJK+Kana+Hangul fallback cascade.
+ */
+export function resolveBasemapTextFont(
+  map:
+    | {
+        getStyle?: () =>
+          | {
+              readonly layers?: ReadonlyArray<{
+                readonly id: string;
+                readonly type: string;
+                readonly layout?: Readonly<Record<string, unknown>>;
+              }>;
+            }
+          | undefined;
+      }
+    | null
+    | undefined,
+): string[] {
+  const layers = map?.getStyle?.()?.layers ?? [];
+  for (const layer of layers) {
+    if (
+      layer.type !== "symbol" ||
+      layer.id.startsWith(CUSTOM_LAYER_ID_PREFIX) ||
+      layer.id.startsWith("orbis-")
+    ) {
+      continue;
+    }
+    const rawFont = layer.layout?.["text-font"];
+    if (
+      Array.isArray(rawFont) &&
+      rawFont.length > 0 &&
+      rawFont.every(
+        (entry): entry is string =>
+          typeof entry === "string" && entry.trim().length > 0,
+      )
+    ) {
+      return [...rawFont];
+    }
+  }
+  return [...DEFAULT_BASEMAP_TEXT_FONT];
+}
 
 export const DEFAULT_PROJECTION_MODE: ProjectionMode = "globe";
 

@@ -24,6 +24,7 @@ import {
   WORKSPACE_TRACKS_GLOW_LAYER_ID,
   WORKSPACE_TRACKS_LAYER_ID,
   WORKSPACE_TRACKS_SOURCE_ID,
+  resolveBasemapTextFont,
 } from "./map-config.ts";
 import type { MapSurface } from "./MapSurface.ts";
 
@@ -250,6 +251,7 @@ export class MapLayerRenderer {
         source: PLACES_SOURCE_ID,
         minzoom: 4.2,
         layout: {
+          "text-font": resolveBasemapTextFont(map),
           "text-field": ["get", "title"],
           "text-size": 11,
           "text-offset": [0, 1.35],

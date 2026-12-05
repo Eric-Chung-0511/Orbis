@@ -1,12 +1,14 @@
 import {
   GeodesicGeometryTool,
   normalizeLocationCategory,
+  resolveLocalizedOsmName,
   type Coordinates,
   type LocaleCode,
   type NearbyIntentCategory,
   type NearbyPoiItem,
   type NearbyRadiusMeters,
 } from "../domain/index.ts";
+import { buildLocalizedMapTextFieldExpression } from "./MapLanguageLocalizer.ts";
 import {
   BUILDINGS_3D_FALLBACK_SOURCE_ID,
   BUILDINGS_3D_LAYER_ID,
@@ -18,6 +20,7 @@ import {
   CUSTOM_LAYER_ID_PREFIX,
   PLACES_CIRCLE_LAYER_ID,
   PLACES_GLOW_LAYER_ID,
+  resolveBasemapTextFont,
 } from "./map-config.ts";
 import { SATELLITE_RASTER_LAYER_ID } from "./SatelliteBasemapLayerTool.ts";
 import { WAYBACK_RASTER_LAYER_ID } from "./WaybackLayerTool.ts";
@@ -178,18 +181,7 @@ function extractVectorPoiTitle(
   props: Readonly<Record<string, unknown>>,
   locale: LocaleCode,
 ): string | null {
-  const keys =
-    locale === "zh-TW"
-      ? ["name:zh-Hant", "name:zh-TW", "name:zh", "name", "name:en", "name:latin"]
-      : ["name:en", "name:latin", "name", "name:zh-Hant", "name:zh"];
-
-  for (const key of keys) {
-    const raw = props[key];
-    if (typeof raw === "string" && raw.trim().length > 0) {
-      return raw.trim();
-    }
-  }
-  return null;
+  return resolveLocalizedOsmName(props, locale);
 }
 
 function extractPointCoordinates(
@@ -224,27 +216,14 @@ export interface NativePoiSurfaceLike {
 
 /**
  * Builds the localized `text-field` expression for native street POIs.
- * Traditional Chinese (`zh-TW`) prioritizes `name:zh-Hant -> name:zh -> name`;
- * English (`en`) prioritizes `name:en -> name:latin -> name`.
+ * Preserves English in English-speaking regions while converting non-English
+ * regions (Japan, Korea, France, Germany, etc.) to Traditional Chinese (`zh-TW`)
+ * and keeping the original local name for unique shops without Chinese tags.
  */
 export function buildNativePoiTextFieldExpression(
   locale: LocaleCode,
 ): unknown[] {
-  if (locale === "en") {
-    return [
-      "coalesce",
-      ["get", "name:en"],
-      ["get", "name:latin"],
-      ["get", "name"],
-    ];
-  }
-
-  return [
-    "coalesce",
-    ["get", "name:zh-Hant"],
-    ["get", "name:zh"],
-    ["get", "name"],
-  ];
+  return buildLocalizedMapTextFieldExpression(locale);
 }
 
 /**
@@ -758,6 +737,7 @@ export class NativePoiLayerTool {
         filter: nameFilter,
         layout: {
           visibility,
+          "text-font": resolveBasemapTextFont(map),
           "text-field": buildNativePoiTextFieldExpression(this.locale),
           "text-size": [
             "interpolate",

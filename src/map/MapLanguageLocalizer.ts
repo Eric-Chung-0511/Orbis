@@ -1,6 +1,101 @@
-import type { LocaleCode } from "../domain/types.ts";
+import {
+  ENGLISH_SPEAKING_COUNTRY_CODES,
+  NON_ENGLISH_SAME_SPELL_NAMES_ZH_TW,
+  SIMPLIFIED_TO_TRADITIONAL_PLACE_OVERRIDES,
+  type LocaleCode,
+} from "../domain/index.ts";
 import { CUSTOM_LAYER_ID_PREFIX } from "./map-config.ts";
 import type { MapSurface } from "./MapSurface.ts";
+
+const SAME_SPELL_NON_ENGLISH_KEYS: readonly string[] = Object.keys(
+  NON_ENGLISH_SAME_SPELL_NAMES_ZH_TW,
+);
+
+const SAME_SPELL_NON_ENGLISH_MATCH_PAIRS: readonly string[] = Object.entries(
+  NON_ENGLISH_SAME_SPELL_NAMES_ZH_TW,
+).flat();
+
+const SIMPLIFIED_TO_TRADITIONAL_MATCH_PAIRS: readonly string[] = Object.entries(
+  SIMPLIFIED_TO_TRADITIONAL_PLACE_OVERRIDES,
+).flat();
+
+/**
+ * Shared MapLibre GL `text-field` expression builder for basemap labels and
+ * native street POIs:
+ * - `en`: English (`name:en -> name:latin -> name`).
+ * - `zh-TW`:
+ *   1. English-speaking countries (`iso_a2` in US/GB/CA/AU/NZ/IE) stay in English.
+ *   2. Non-English cities/countries whose local `name` equals `name:en`
+ *      (e.g. Paris, Berlin, Madrid, France) map directly to Traditional Chinese.
+ *   3. Features whose local official `name` equals `name:en` (English-speaking
+ *      cities, states, streets, and venues) remain in English.
+ *   4. All other non-English places (Japan, Korea, France, Germany, Taiwan, etc.)
+ *      display Traditional Chinese (`name:zh-Hant -> name:zh-TW -> S2T(name:zh)`),
+ *      preserving the original local `name` for unique shops without Chinese tags.
+ */
+export function buildLocalizedMapTextFieldExpression(
+  locale: LocaleCode,
+): unknown[] {
+  if (locale === "en") {
+    return [
+      "coalesce",
+      ["get", "name:en"],
+      ["get", "name:latin"],
+      ["get", "name"],
+    ];
+  }
+
+  const rawZhExpr = [
+    "coalesce",
+    ["get", "name:zh-Hant"],
+    ["get", "name:zh-TW"],
+    ["get", "name:zh"],
+  ];
+
+  const traditionalZhExpr = [
+    "match",
+    ["coalesce", rawZhExpr, ""],
+    ...SIMPLIFIED_TO_TRADITIONAL_MATCH_PAIRS,
+    rawZhExpr,
+  ];
+
+  const sameSpellZhExpr = [
+    "match",
+    ["coalesce", ["get", "name"], ""],
+    ...SAME_SPELL_NON_ENGLISH_MATCH_PAIRS,
+    ["coalesce", ["get", "name"], ""],
+  ];
+
+  return [
+    "case",
+    [
+      "in",
+      ["coalesce", ["get", "iso_a2"], ""],
+      ["literal", [...ENGLISH_SPEAKING_COUNTRY_CODES]],
+    ],
+    ["coalesce", ["get", "name:en"], ["get", "name"]],
+    [
+      "in",
+      ["coalesce", ["get", "name"], ""],
+      ["literal", [...SAME_SPELL_NON_ENGLISH_KEYS]],
+    ],
+    sameSpellZhExpr,
+    [
+      "all",
+      ["has", "name:en"],
+      ["==", ["get", "name"], ["get", "name:en"]],
+    ],
+    ["coalesce", ["get", "name:en"], ["get", "name"]],
+    [
+      "any",
+      ["has", "name:zh-Hant"],
+      ["has", "name:zh-TW"],
+      ["has", "name:zh"],
+    ],
+    ["coalesce", traditionalZhExpr, ["get", "name"]],
+    ["get", "name"],
+  ];
+}
 
 export interface LocalizableStyleLayer {
   readonly id: string;
@@ -51,27 +146,13 @@ export class MapLanguageLocalizer {
   }
 
   /**
-   * Builds a MapLibre `coalesce` expression prioritizing Traditional Chinese
-   * (`name:zh-Hant -> name:zh-TW -> name:zh -> name`) for `zh-TW` and English
-   * (`name:en -> name:latin -> name`) for `en`.
+   * Builds a MapLibre GL `text-field` expression keeping English-speaking
+   * countries in English while converting non-English regions (Japan, Korea,
+   * France, Germany, etc.) to Traditional Chinese (`zh-TW`) with original-name
+   * fallback for unique local venues.
    */
   public buildLocalizedTextFieldExpression(locale: LocaleCode): unknown[] {
-    if (locale === "zh-TW") {
-      return [
-        "coalesce",
-        ["get", "name:zh-Hant"],
-        ["get", "name:zh-TW"],
-        ["get", "name:zh"],
-        ["get", "name"],
-      ];
-    }
-
-    return [
-      "coalesce",
-      ["get", "name:en"],
-      ["get", "name:latin"],
-      ["get", "name"],
-    ];
+    return buildLocalizedMapTextFieldExpression(locale);
   }
 
   /**

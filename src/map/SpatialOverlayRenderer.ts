@@ -1,5 +1,6 @@
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import type { SpatialOverlayFeatureCollection } from "../domain/types.ts";
+import { resolveBasemapTextFont } from "./map-config.ts";
 import type { MapSurface } from "./MapSurface.ts";
 
 export const SPATIAL_OVERLAY_SOURCE_ID = "spatial-tool-overlay-source";
@@ -165,6 +166,7 @@ export class SpatialOverlayRenderer {
           ["literal", ["ruler_midpoint", "ruler_point", "radius_center"]],
         ],
         layout: {
+          "text-font": resolveBasemapTextFont(map),
           "text-field": ["get", "label"],
           "text-size": 12,
           "text-offset": [0, -1.3],

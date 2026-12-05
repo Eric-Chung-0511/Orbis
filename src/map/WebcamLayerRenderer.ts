@@ -4,6 +4,7 @@ import type {
   MapLayerMouseEvent,
 } from "maplibre-gl";
 import type { WebcamsOverlayRenderData } from "../domain/types.ts";
+import { resolveBasemapTextFont } from "./map-config.ts";
 import type { MapSurface } from "./MapSurface.ts";
 
 export const WEBCAMS_SOURCE_ID = "my-world-map-webcams-source";
@@ -239,6 +240,7 @@ export class WebcamLayerRenderer {
         source: WEBCAMS_SOURCE_ID,
         minzoom: 3,
         layout: {
+          "text-font": resolveBasemapTextFont(map),
           "text-field": ["get", "city"],
           "text-size": 10.5,
           "text-offset": [0, 1.35],

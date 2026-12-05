@@ -62,6 +62,17 @@ export {
 } from "./BackupMergeEngine.ts";
 
 export {
+  ENGLISH_SPEAKING_COUNTRY_CODES,
+  NON_ENGLISH_SAME_SPELL_NAMES_ZH_TW,
+  SIMPLIFIED_TO_TRADITIONAL_PLACE_OVERRIDES,
+  isEnglishSpeakingCountry,
+  isTraditionalChineseCountry,
+  convertSimplifiedToTraditionalZhTw,
+  resolveLocalizedOsmName,
+  localizeGeocodingTextForCountry,
+} from "./PlaceNameLocalizer.ts";
+
+export {
   computeTravelEstimate,
   computeTravelEstimateFromRoadKm,
   getMinutesForTravelMode,

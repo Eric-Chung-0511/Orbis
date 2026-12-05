@@ -2,6 +2,8 @@ export {
   MAP_BASEMAP_STYLE_URL,
   WORLD_COUNTRIES_GEOJSON_URL,
   LOCAL_IDEOGRAPH_FONT_FAMILY,
+  DEFAULT_BASEMAP_TEXT_FONT,
+  resolveBasemapTextFont,
   DEFAULT_PROJECTION_MODE,
   DEFAULT_WORLD_CAMERA,
   CUSTOM_LAYER_ID_PREFIX,
@@ -55,7 +57,10 @@ export {
   NEARBY_PINS_CIRCLE_LAYER_ID,
   NEARBY_PINS_LABEL_LAYER_ID,
 } from "./NearbyRadarLayerRenderer.ts";
-export { MapLanguageLocalizer } from "./MapLanguageLocalizer.ts";
+export {
+  MapLanguageLocalizer,
+  buildLocalizedMapTextFieldExpression,
+} from "./MapLanguageLocalizer.ts";
 export type {
   LocalizableStyleLayer,
   LocalizableMapLike,
