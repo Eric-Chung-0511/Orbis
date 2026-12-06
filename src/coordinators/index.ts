@@ -1,3 +1,12 @@
+export {
+  AiGuideImportCoordinator,
+  OLLAMA_MODEL_STORAGE_KEY,
+} from "./AiGuideImportCoordinator.ts";
+export type {
+  AiGuideImportCoordinatorOptions,
+  AiGuideProgressEvent,
+  OllamaModelStorageLike,
+} from "./AiGuideImportCoordinator.ts";
 export { CountryHubRegistry } from "./CountryHubRegistry.ts";
 export { FilterSearchCoordinator } from "./FilterSearchCoordinator.ts";
 export { PlaceRepositoryManager } from "./PlaceRepositoryManager.ts";

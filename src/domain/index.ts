@@ -62,6 +62,34 @@ export {
 } from "./BackupMergeEngine.ts";
 
 export {
+  OLLAMA_LOCAL_BASE_URL,
+  ALLOWED_OLLAMA_LOCAL_PATHS,
+  validateOllamaLocalPath,
+  buildOllamaLocalUrl,
+  normalizeAiPlaceCategory,
+  stripModelReasoningAndFences,
+  parseAiGuideExtractionJson,
+  parseAiTripAdviceJson,
+  parseAiPlaceDetailBriefJson,
+} from "./ai-guide-schema.ts";
+export type {
+  AllowedOllamaLocalPath,
+  OllamaModelInfo,
+  OllamaConnectionStatus,
+  AiExtractionConfidence,
+  AiGuideCandidateGeocodeStatus,
+  AiExtractedPlaceItem,
+  AiGuideExtractionPayload,
+  AiGuideImportCandidate,
+  AiGuideImportResult,
+  AiGuideCommitResult,
+  AiTripPlaceTip,
+  AiTripRecommendedStop,
+  AiTripAdvicePayload,
+  AiTripAdviceResult,
+  AiPlaceDetailBrief,
+} from "./ai-guide-schema.ts";
+export {
   analyzeGeocodingQuery,
   separateCjkAndLatinTokens,
   type GeocodingQueryPlan,

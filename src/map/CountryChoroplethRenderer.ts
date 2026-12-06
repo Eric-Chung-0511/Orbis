@@ -151,7 +151,15 @@ export class CountryChoroplethRenderer {
           paint: {
             "line-color": outlineColor as string,
             "line-width": 1.1,
-            "line-opacity": 0.75,
+            "line-opacity": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              6.5,
+              0.75,
+              9.5,
+              0,
+            ],
           },
         } as AddLayerObject,
         beforeLayerId,
@@ -307,13 +315,25 @@ export class CountryChoroplethRenderer {
       return 0;
     }
 
-    const expr: unknown[] = ["match", ["get", "ISO_A2"]];
+    const countryOpacityExpr: unknown[] = ["match", ["get", "ISO_A2"]];
     for (const datum of entries) {
       const opacity = Number((0.18 + datum.intensity * 0.34).toFixed(2));
-      expr.push(datum.countryCode, opacity);
+      countryOpacityExpr.push(datum.countryCode, opacity);
     }
-    expr.push(0);
-    return expr;
+    countryOpacityExpr.push(0);
+
+    // Smoothly fade country choropleth fills out between zoom 6.0 and 8.8 so
+    // street-level city views stay crisp dark obsidian and yellow/emerald place
+    // pins remain high-contrast instead of blending into a bright country fill.
+    return [
+      "interpolate",
+      ["linear"],
+      ["zoom"],
+      6.0,
+      countryOpacityExpr,
+      8.8,
+      0,
+    ];
   }
 
   public buildOutlineColorExpression(

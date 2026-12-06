@@ -43,6 +43,7 @@ import {
   useWorldMapFacade,
   useWorldMapSnapshot,
 } from "../facade-context.tsx";
+import { AiPlaceBriefCard } from "../ai-guide-import/AiPlaceBriefCard.tsx";
 import { WeatherInfoWidget } from "../weather/WeatherInfoWidget.tsx";
 import { TransitAdvisorWidget } from "./TransitAdvisorWidget.tsx";
 
@@ -702,6 +703,16 @@ export function PlaceEditorDrawer({
                     ).straightLineKm
                   : null
               }
+            />
+
+            <AiPlaceBriefCard
+              placeId={selectedPlace.id}
+              title={selectedPlace.properties.title}
+              city={selectedPlace.properties.city}
+              countryCode={selectedPlace.properties.countryCode}
+              category={selectedPlace.properties.category}
+              existingNote={selectedPlace.properties.markdownNote}
+              coordinates={selectedPlace.geometry.coordinates}
             />
 
             {selectedPlace.properties.tags.length > 0 && (

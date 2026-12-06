@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Route,
   Search,
+  Sparkles,
   Star,
   Trash2,
   Users,
@@ -47,6 +48,7 @@ interface FilterPanelProps {
   readonly isMinimized?: boolean;
   readonly onMinimizedChange?: (minimized: boolean) => void;
   readonly desktopWidthPx?: number;
+  readonly onOpenAiTripAdvisor?: () => void;
 }
 
 export function FilterPanel({
@@ -54,6 +56,7 @@ export function FilterPanel({
   isMinimized,
   onMinimizedChange,
   desktopWidthPx = 320,
+  onOpenAiTripAdvisor,
 }: FilterPanelProps = {}) {
   const [internalCollapsed, setInternalCollapsed] = useState(false);
   const collapsed = isMinimized ?? internalCollapsed;
@@ -326,6 +329,30 @@ export function FilterPanel({
             </span>
           </span>
         </button>
+
+        {/* Local AI Trip Advisor button (Desktop Studio only) */}
+        {!embeddedInSheet &&
+          !isReadOnly &&
+          facade.isLocalAiSupported() &&
+          onOpenAiTripAdvisor &&
+          filteredPlaces.length > 0 && (
+            <button
+              type="button"
+              data-testid="filter-panel-ai-trip-advisor-button"
+              onClick={onOpenAiTripAdvisor}
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-violet-400/40 bg-gradient-to-r from-violet-500/20 via-indigo-500/15 to-fuchsia-500/15 px-3 py-2 text-xs font-semibold text-violet-100 shadow-sm transition hover:border-violet-300/70 hover:from-violet-500/30 hover:to-fuchsia-500/25 active:scale-[0.99]"
+            >
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                <span className="truncate">
+                  {translations["aiAdvisor.triggerButton"]}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-md bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] text-violet-200">
+                {filters.tag ? `#${filters.tag}` : filteredPlaces.length}
+              </span>
+            </button>
+          )}
 
         {/* Active Cross-Filter Badge */}
         {filters.dimensionFilter && (

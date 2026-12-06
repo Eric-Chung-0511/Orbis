@@ -20,6 +20,8 @@ const ESRI_WAYBACK_CONFIG_EXACT_URL: &str =
     "https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json";
 const OPEN_METEO_FORECAST_PREFIX: &str = "https://api.open-meteo.com/v1/forecast";
 const OSRM_ROUTE_PREFIX: &str = "https://router.project-osrm.org/route/v1/";
+const OLLAMA_LOCAL_BASE_URL: &str = "http://localhost:11434";
+const OLLAMA_ALLOWED_PATHS: [&str; 3] = ["/api/tags", "/api/show", "/api/chat"];
 const MAX_URL_LENGTH: usize = 2048;
 
 #[derive(serde::Serialize)]
@@ -409,8 +411,79 @@ fn open_external_url(url: String) -> Result<(), String> {
         .map_err(|err| format!("Failed to launch system browser: {err}"))
 }
 
+/// Strict localhost-only path allowlist guard for optional local Ollama AI integration.
+/// Permits ONLY `/api/tags`, `/api/show`, and `/api/chat` against `http://localhost:11434`.
+fn validate_ollama_local_path(raw_path: &str, method: &str) -> Result<String, String> {
+    let trimmed = raw_path.trim();
+    if !OLLAMA_ALLOWED_PATHS.contains(&trimmed) {
+        return Err(
+            "Path blocked by local Ollama allowlist: only /api/tags, /api/show, and /api/chat are permitted."
+                .to_string(),
+        );
+    }
+    let upper_method = method.trim().to_uppercase();
+    if trimmed == "/api/tags" && upper_method != "GET" {
+        return Err("Local Ollama /api/tags only permits GET.".to_string());
+    }
+    if (trimmed == "/api/show" || trimmed == "/api/chat") && upper_method != "POST" {
+        return Err(format!("Local Ollama {trimmed} only permits POST."));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// CORS-free localhost-only Ollama IPC bridge (`http://localhost:11434`).
+/// Zero external network requests, zero API keys, and zero `OLLAMA_ORIGINS` friction.
+#[tauri::command]
+async fn ollama_local_request(
+    path: String,
+    method: String,
+    body: Option<String>,
+) -> Result<String, String> {
+    let validated_path = validate_ollama_local_path(&path, &method)?;
+    let target_url = format!("{OLLAMA_LOCAL_BASE_URL}{validated_path}");
+    let timeout_secs = if validated_path == "/api/chat" { 180 } else { 5 };
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .user_agent("Orbis/1.0 (local-ollama-studio)")
+        .build()
+        .map_err(|err| format!("Failed to initialize local Ollama HTTP client: {err}"))?;
+
+    let request = if validated_path == "/api/tags" {
+        client.get(&target_url).header("Accept", "application/json")
+    } else {
+        let payload = body.unwrap_or_else(|| "{}".to_string());
+        if payload.len() > 16 * 1024 * 1024 {
+            return Err("Local Ollama request body exceeds the 16 MB limit.".to_string());
+        }
+        client
+            .post(&target_url)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .body(payload)
+    };
+
+    let response = request.send().await.map_err(|err| {
+        format!("Unable to connect to local Ollama on localhost:11434: {err}")
+    })?;
+
+    if !response.status().is_success() {
+        let status = response.status().as_u16();
+        let detail = response.text().await.unwrap_or_default();
+        return Err(format!(
+            "Local Ollama returned HTTP {status}: {}",
+            detail.chars().take(240).collect::<String>()
+        ));
+    }
+
+    response
+        .text()
+        .await
+        .map_err(|err| format!("Failed to decode local Ollama response: {err}"))
+}
+
 /// Tauri v2 entry point registering least-privilege filesystem/dialog plugins
-/// and SSRF-hardened Country Live Intel + Geocoding IPC commands.
+/// and SSRF-hardened Country Live Intel + Geocoding + Local Ollama IPC commands.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -422,6 +495,7 @@ pub fn run() {
             fetch_wikipedia_summary,
             fetch_overpass_json,
             fetch_osint_json,
+            ollama_local_request,
             open_external_url
         ])
         .run(tauri::generate_context!())
@@ -432,7 +506,7 @@ pub fn run() {
 mod tests {
     use super::{
         validate_external_https_url, validate_geocoding_url, validate_google_news_rss_url,
-        validate_osint_url,
+        validate_ollama_local_path, validate_osint_url,
     };
 
     #[test]
@@ -509,5 +583,17 @@ mod tests {
         assert!(validate_osint_url("https://169.254.169.254/latest/meta-data").is_err());
         assert!(validate_osint_url("https://opensky-network.org/api/@evil.com/x").is_err());
         assert!(validate_osint_url("https://earthquake.usgs.gov/earthquakes/feed/../secret").is_err());
+    }
+
+    #[test]
+    fn allows_strict_local_ollama_paths_and_blocks_others() {
+        assert!(validate_ollama_local_path("/api/tags", "GET").is_ok());
+        assert!(validate_ollama_local_path("/api/show", "POST").is_ok());
+        assert!(validate_ollama_local_path("/api/chat", "POST").is_ok());
+        assert!(validate_ollama_local_path("/api/tags", "POST").is_err());
+        assert!(validate_ollama_local_path("/api/chat", "GET").is_err());
+        assert!(validate_ollama_local_path("/api/delete", "POST").is_err());
+        assert!(validate_ollama_local_path("/api/pull", "POST").is_err());
+        assert!(validate_ollama_local_path("../etc/passwd", "GET").is_err());
     }
 }

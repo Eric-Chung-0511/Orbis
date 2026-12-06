@@ -1,3 +1,12 @@
+import type { AiGuideProgressEvent } from "../../coordinators/index.ts";
+import type {
+  AiGuideCommitResult,
+  AiGuideImportCandidate,
+  AiGuideImportResult,
+  AiPlaceDetailBrief,
+  AiTripAdviceResult,
+  OllamaConnectionStatus,
+} from "../../domain/ai-guide-schema.ts";
 import type { CameraBookmark } from "../../domain/bookmark-schema.ts";
 import type {
   Coordinates,
@@ -1659,5 +1668,325 @@ export class OutingExplorationController {
     const coords = state.contextMenu.coordinates;
     state.contextMenu = null;
     this.ctx.handleCoordinatePicked(coords);
+  }
+
+  // ---- Optional Local Ollama AI Guide Import (Desktop Studio Only) ----
+
+  public isLocalAiSupported(): boolean {
+    return (
+      this.ctx.appMode === "studio" &&
+      this.ctx.coordinators.aiGuideImportCoordinator.isSupportedRuntime()
+    );
+  }
+
+  public async probeLocalOllama(): Promise<OllamaConnectionStatus> {
+    if (!this.isLocalAiSupported()) {
+      return {
+        available: false,
+        models: [],
+        selectedModel: null,
+        errorMessage:
+          "Local Ollama AI integration is only available in desktop Studio mode.",
+      };
+    }
+    return this.ctx.coordinators.aiGuideImportCoordinator.probeLocalOllama();
+  }
+
+  public setPreferredOllamaModel(modelName: string): void {
+    this.ctx.coordinators.aiGuideImportCoordinator.setPreferredModel(modelName);
+  }
+
+  public async extractTravelGuideWithOllama(input: {
+    readonly model: string;
+    readonly text: string;
+    readonly imagesBase64?: readonly string[];
+    readonly regionHint?: string;
+    readonly onProgress?: (event: AiGuideProgressEvent) => void;
+  }): Promise<AiGuideImportResult> {
+    this.ctx.assertStudioMode("extractTravelGuideWithOllama");
+    const { coordinators } = this.ctx;
+    const locale = coordinators.localeCoordinator.getLocale();
+    const existingPlaces = coordinators.placeRepository.getAllPlaces();
+    const camera = coordinators.mapCoordinator.getLiveCameraState();
+    const viewportCenter: Coordinates | undefined =
+      Number.isFinite(camera.zoom) && camera.zoom >= 4.5
+        ? [camera.lng, camera.lat]
+        : undefined;
+
+    return coordinators.aiGuideImportCoordinator.extractAndGeocodeGuide({
+      model: input.model,
+      text: input.text,
+      imagesBase64: input.imagesBase64,
+      locale,
+      existingPlaces,
+      viewportCenter,
+      regionHint: input.regionHint,
+      searchPlaces: (query, loc, limit, biasCenter) =>
+        coordinators.geocodingCoordinator.searchPlaces(query, loc, limit, {
+          biasCenter,
+        }),
+      onProgress: input.onProgress,
+    });
+  }
+
+  public async retryAiGuideCandidateGeocode(
+    queryText: string,
+    regionContext?: string,
+  ): Promise<readonly GeocodingResult[]> {
+    const { coordinators } = this.ctx;
+    const locale = coordinators.localeCoordinator.getLocale();
+    const camera = coordinators.mapCoordinator.getLiveCameraState();
+    const viewportCenter: Coordinates | undefined =
+      Number.isFinite(camera.zoom) && camera.zoom >= 4.5
+        ? [camera.lng, camera.lat]
+        : undefined;
+
+    return coordinators.aiGuideImportCoordinator.retryGeocodeCandidate({
+      queryText,
+      regionContext,
+      viewportCenter,
+      locale,
+      searchPlaces: (query, loc, limit, biasCenter) =>
+        coordinators.geocodingCoordinator.searchPlaces(query, loc, limit, {
+          biasCenter,
+        }),
+    });
+  }
+
+  public async commitAiGuideImportCandidates(
+    candidates: readonly AiGuideImportCandidate[],
+  ): Promise<AiGuideCommitResult> {
+    this.ctx.assertStudioMode("commitAiGuideImportCandidates");
+    const created: PlaceFeature[] = [];
+    let skippedCount = 0;
+
+    for (const candidate of candidates) {
+      if (!candidate.selected) {
+        skippedCount += 1;
+        continue;
+      }
+      const chosenHit =
+        candidate.geocodeCandidates[candidate.selectedCandidateIndex] ??
+        candidate.geocodeCandidates[0];
+      if (!chosenHit) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const tags: string[] = ["AI攻略匯入"];
+      if (candidate.suggestedDay !== undefined) {
+        tags.push(`Day ${candidate.suggestedDay}`);
+      }
+      if (candidate.areaHint) {
+        tags.push(candidate.areaHint);
+      }
+
+      const noteLines = [
+        candidate.note.trim(),
+        chosenHit.address && chosenHit.address !== candidate.name
+          ? chosenHit.address
+          : "",
+      ].filter((line) => line.length > 0);
+
+      try {
+        const place = await this.ctx.createPlace({
+          title: candidate.name.trim() || chosenHit.title,
+          coordinates: [chosenHit.lng, chosenHit.lat],
+          status: "wishlist",
+          category: candidate.category,
+          countryCode: chosenHit.countryCode || "JP",
+          city: chosenHit.city || candidate.areaHint || chosenHit.title,
+          ...(chosenHit.stateOrRegion
+            ? { stateOrRegion: chosenHit.stateOrRegion }
+            : {}),
+          ...(candidate.suggestedDay !== undefined
+            ? { tripDay: candidate.suggestedDay }
+            : {}),
+          tags: Array.from(new Set(tags)),
+          markdownNote: noteLines.join("\n"),
+          images: [],
+        });
+        created.push(place);
+      } catch {
+        skippedCount += 1;
+      }
+    }
+
+    if (created.length === 1) {
+      this.ctx.coordinators.mapCoordinator.flyTo({
+        center: created[0]!.geometry.coordinates,
+        zoom: 15.5,
+        pitch: 38,
+        durationMs: 1100,
+      });
+    } else if (created.length > 1) {
+      this.ctx.coordinators.mapCoordinator.fitToFeatures(created, {
+        maxZoom: 15,
+        padding: 90,
+        durationMs: 1200,
+      });
+    }
+
+    return {
+      createdCount: created.length,
+      skippedCount,
+      places: created,
+    };
+  }
+
+  public async analyzeItineraryWithOllama(input: {
+    readonly model?: string;
+    readonly places?: readonly PlaceFeature[];
+    readonly activeFilterLabel?: string;
+    readonly onProgress?: (event: AiGuideProgressEvent) => void;
+  } = {}): Promise<AiTripAdviceResult> {
+    this.ctx.assertStudioMode("analyzeItineraryWithOllama");
+    const { coordinators } = this.ctx;
+    const locale = coordinators.localeCoordinator.getLocale();
+    const allPlaces = coordinators.placeRepository.getAllPlaces();
+    const filteredPlaces = coordinators.filterCoordinator.filterPlaces(allPlaces);
+    const targetPlaces =
+      input.places && input.places.length > 0
+        ? input.places
+        : filteredPlaces.length > 0
+          ? filteredPlaces
+          : allPlaces;
+
+    const weatherState = coordinators.weatherCoordinator.getState();
+    let weatherSummary: string | undefined;
+    if (weatherState.data && weatherState.data.forecast.length > 0) {
+      const days = weatherState.data.forecast
+        .slice(0, 3)
+        .map(
+          (d) =>
+            `${d.date}: ${Math.round(d.tempMinC)}~${Math.round(d.tempMaxC)}°C (rain ${d.precipitationProbabilityPct ?? 0}%)`,
+        )
+        .join("; ");
+      weatherSummary = `${weatherState.targetLabel ?? ""} ${Math.round(weatherState.data.temperatureC)}°C | ${days}`.trim();
+    }
+
+    const activeTag = coordinators.filterCoordinator.getCriteria().tag;
+    const resolvedLabel =
+      input.activeFilterLabel ?? (activeTag ? `#${activeTag}` : undefined);
+
+    return coordinators.aiGuideImportCoordinator.adviseTripItinerary({
+      model: input.model,
+      targetPlaces,
+      existingPlaces: allPlaces,
+      activeFilterLabel: resolvedLabel,
+      weatherSummary,
+      locale,
+      searchPlaces: (query, loc, limit, biasCenter) =>
+        coordinators.geocodingCoordinator.searchPlaces(query, loc, limit, {
+          biasCenter,
+        }),
+      onProgress: input.onProgress,
+    });
+  }
+
+  public async appendAiTipToPlaceNote(
+    placeId: string,
+    tipText: string,
+  ): Promise<PlaceFeature> {
+    this.ctx.assertStudioMode("appendAiTipToPlaceNote");
+    const existing = this.ctx.coordinators.placeRepository.getById(placeId);
+    if (!existing) {
+      throw new Error(`Place "${placeId}" was not found in the active workspace.`);
+    }
+    const cleanTip = tipText.trim();
+    if (!cleanTip) {
+      return existing;
+    }
+    const currentNote = existing.properties.markdownNote.trim();
+    if (currentNote.includes(cleanTip)) {
+      return existing;
+    }
+    const nextNote = currentNote
+      ? `${currentNote}\n\n[AI 補充] ${cleanTip}`
+      : `[AI 補充] ${cleanTip}`;
+    const props = existing.properties;
+    return this.ctx.updatePlace(placeId, {
+      coordinates: existing.geometry.coordinates,
+      title: props.title,
+      countryCode: props.countryCode,
+      city: props.city,
+      ...(props.stateOrRegion !== undefined
+        ? { stateOrRegion: props.stateOrRegion }
+        : {}),
+      status: props.status,
+      category: props.category,
+      tags: [...props.tags],
+      companions: [...(props.companions ?? [])],
+      visitLogs: [...(props.visitLogs ?? [])],
+      ...(props.rating !== undefined ? { rating: props.rating } : {}),
+      ...(props.visitedDate !== undefined
+        ? { visitedDate: props.visitedDate }
+        : {}),
+      ...(props.tripDay !== undefined ? { tripDay: props.tripDay } : {}),
+      ...(props.tripOrder !== undefined ? { tripOrder: props.tripOrder } : {}),
+      markdownNote: nextNote,
+      images: [...props.images],
+      attributes: { ...props.attributes },
+      metrics: { ...props.metrics },
+    });
+  }
+
+  public async enrichPlaceWithOllama(input: {
+    readonly model?: string;
+    readonly title: string;
+    readonly address?: string;
+    readonly city?: string;
+    readonly countryCode?: string;
+    readonly category?: PlaceCategory;
+    readonly existingNote?: string;
+    readonly coordinates?: Coordinates;
+    readonly forceRefresh?: boolean;
+  }): Promise<AiPlaceDetailBrief> {
+    this.ctx.assertStudioMode("enrichPlaceWithOllama");
+    const { coordinators } = this.ctx;
+    const locale = coordinators.localeCoordinator.getLocale();
+
+    let nearbySavedTitles: string[] = [];
+    if (input.coordinates) {
+      const allPlaces = coordinators.placeRepository.getAllPlaces();
+      const syntheticState = {
+        id: "tmp",
+        source: "search" as const,
+        coordinates: input.coordinates,
+        title: input.title,
+        subtitle: "",
+        address: input.address ?? "",
+        countryCode: input.countryCode ?? "JP",
+        city: input.city ?? "",
+        categoryLabel: { "zh-TW": "", en: "" },
+        suggestedCategory: input.category ?? ("landmark" as const),
+        featureType: "poi" as const,
+        isResolvingDetails: false,
+        isLoadingWiki: false,
+        wikipedia: null,
+        distanceFromUserKm: null,
+      };
+      const nearby = coordinators.locationInspectCoordinator.findNearbySavedPlaces(
+        syntheticState,
+        allPlaces,
+        { maxRadiusMeters: 2_500, maxItems: 4 },
+      );
+      nearbySavedTitles = nearby
+        .map((n) => n.place.properties.title)
+        .filter((t) => t.trim().toLowerCase() !== input.title.trim().toLowerCase());
+    }
+
+    return coordinators.aiGuideImportCoordinator.enrichSinglePlaceDetail({
+      model: input.model,
+      title: input.title,
+      address: input.address,
+      city: input.city,
+      countryCode: input.countryCode,
+      category: input.category,
+      existingNote: input.existingNote,
+      nearbySavedTitles,
+      locale,
+      forceRefresh: input.forceRefresh,
+    });
   }
 }

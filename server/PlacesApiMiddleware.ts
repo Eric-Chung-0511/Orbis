@@ -11,8 +11,10 @@ import {
   UpdateLiveWebcamInputSchema,
   WorkspaceTrackFeatureSchema,
   OVERPASS_INTERPRETER_EXACT_URL,
+  buildOllamaLocalUrl,
   validateGeocodingUrl,
   validateGoogleNewsRssUrl,
+  validateOllamaLocalPath,
   validateOsintUrl,
   validateOverpassUrl,
   validateWikipediaSummaryUrl,
@@ -38,6 +40,8 @@ const GEOCODE_PROXY_PATH = "/api/geocode";
 const WIKI_PROXY_PATH = "/api/wiki";
 const OVERPASS_PROXY_PATH = "/api/overpass";
 const OSINT_PROXY_PATH = "/api/osint";
+const OLLAMA_PROXY_PATH = "/api/ollama";
+const MAX_OLLAMA_BODY_BYTES = 16 * 1024 * 1024; // 16 MB for local VLM base64 screenshots
 const BOOKMARKS_PREFIX = "/api/bookmarks";
 const WORLD_CLOCKS_PREFIX = "/api/world-clocks";
 const WEBCAMS_PREFIX = "/api/webcams";
@@ -184,6 +188,15 @@ export class PlacesApiMiddleware {
     if (pathname === OSINT_PROXY_PATH) {
       try {
         await this.handleOsintProxyRoute(req, res, rawUrl, method);
+      } catch (error) {
+        this.handleRouteError(res, error);
+      }
+      return true;
+    }
+
+    if (pathname === OLLAMA_PROXY_PATH) {
+      try {
+        await this.handleOllamaLocalProxyRoute(req, res, rawUrl, method);
       } catch (error) {
         this.handleRouteError(res, error);
       }
@@ -411,6 +424,96 @@ export class PlacesApiMiddleware {
         error instanceof Error
           ? error.message
           : "Failed to fetch geocoding upstream.",
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async handleOllamaLocalProxyRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    rawUrl: string,
+    method: string,
+  ): Promise<void> {
+    const parsedUrl = new URL(rawUrl, "http://localhost");
+    const rawPath = parsedUrl.searchParams.get("path") ?? "";
+
+    let targetUrl: string;
+    let validatedPath: ReturnType<typeof validateOllamaLocalPath>;
+    try {
+      validatedPath = validateOllamaLocalPath(rawPath);
+      targetUrl = buildOllamaLocalUrl(validatedPath);
+    } catch (error) {
+      this.sendError(
+        res,
+        403,
+        "FORBIDDEN_URL",
+        error instanceof Error
+          ? error.message
+          : "Requested Ollama path is not permitted.",
+      );
+      return;
+    }
+
+    if (
+      (validatedPath === "/api/tags" && method !== "GET") ||
+      (validatedPath !== "/api/tags" && method !== "POST")
+    ) {
+      this.sendError(
+        res,
+        405,
+        "METHOD_NOT_ALLOWED",
+        `HTTP method "${method}" is not allowed for Ollama "${validatedPath}".`,
+      );
+      return;
+    }
+
+    let rawBody: string | undefined;
+    if (method === "POST") {
+      rawBody = await new Promise<string>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        req.on("data", (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > MAX_OLLAMA_BODY_BYTES) {
+            reject(new PayloadTooLargeError());
+            req.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
+        req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        req.on("error", reject);
+      });
+    }
+
+    const timeoutMs = validatedPath === "/api/chat" ? 180_000 : 5_000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const upstream = await fetch(targetUrl, {
+        method,
+        headers: {
+          Accept: "application/json",
+          ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(method === "POST" && rawBody !== undefined ? { body: rawBody } : {}),
+        signal: controller.signal,
+      });
+
+      const bodyText = await upstream.text();
+      res.statusCode = upstream.status;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(bodyText);
+    } catch (error) {
+      this.sendError(
+        res,
+        503,
+        "OLLAMA_UNAVAILABLE",
+        error instanceof Error
+          ? `Unable to reach local Ollama at localhost:11434: ${error.message}`
+          : "Unable to reach local Ollama at localhost:11434.",
       );
     } finally {
       clearTimeout(timer);

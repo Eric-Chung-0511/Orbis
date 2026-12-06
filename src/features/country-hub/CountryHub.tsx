@@ -11,6 +11,7 @@ import {
   Radar,
   Search,
   Share2,
+  Sparkles,
 } from "lucide-react";
 import { PortalPopover } from "../../components/PortalPopover.tsx";
 import {
@@ -50,6 +51,7 @@ interface CountryHubProps {
   readonly onToolbarHeightChange?: (heightPx: number) => void;
   readonly onOpenSearchModal: () => void;
   readonly onOpenImportModal: () => void;
+  readonly onOpenAiGuideModal?: () => void;
   readonly onOpenShareModal: () => void;
   readonly onOpenFeatureGuide: () => void;
   readonly isAnalyticsMinimized?: boolean;
@@ -61,6 +63,7 @@ export function CountryHub({
   onToolbarHeightChange,
   onOpenSearchModal,
   onOpenImportModal,
+  onOpenAiGuideModal,
   onOpenShareModal,
   onOpenFeatureGuide,
   isAnalyticsMinimized = false,
@@ -330,6 +333,24 @@ export function CountryHub({
             </span>
           )}
         </button>
+
+        {!isReadOnly && facade.isLocalAiSupported() && onOpenAiGuideModal && (
+          <button
+            type="button"
+            data-testid="toolbar-ai-guide-import-button"
+            onClick={() => {
+              setActiveDropdown("none");
+              onOpenAiGuideModal();
+            }}
+            title={translations["aiGuide.modalTitle"]}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/45 bg-violet-500/15 px-2.5 py-2 text-xs font-semibold text-violet-100 shadow-xl backdrop-blur-xl transition hover:border-violet-400/70 hover:bg-violet-500/25 hover:text-white"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+            <span className="hidden xl:inline">
+              {translations["aiGuide.toolbarButton"]}
+            </span>
+          </button>
+        )}
 
         <BookmarksMenu
           isOpen={activeDropdown === "bookmarks"}

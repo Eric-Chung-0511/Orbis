@@ -31,6 +31,22 @@ export {
 } from "../domain/types.ts";
 
 export type {
+  OllamaModelInfo,
+  OllamaConnectionStatus,
+  AiExtractionConfidence,
+  AiGuideCandidateGeocodeStatus,
+  AiExtractedPlaceItem,
+  AiGuideImportCandidate,
+  AiGuideImportResult,
+  AiGuideCommitResult,
+  AiTripPlaceTip,
+  AiTripRecommendedStop,
+  AiTripAdvicePayload,
+  AiTripAdviceResult,
+  AiPlaceDetailBrief,
+} from "../domain/ai-guide-schema.ts";
+export type { AiGuideProgressEvent } from "../coordinators/index.ts";
+export type {
   Coordinates,
   CountryCode,
   CreatePlaceInput,

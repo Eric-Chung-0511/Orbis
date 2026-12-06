@@ -1,4 +1,5 @@
 import type {
+  AiGuideImportCoordinator,
   AnalyticsCoordinator,
   BasemapStyleCoordinator,
   BookmarkCoordinator,
@@ -57,10 +58,11 @@ import type {
 import type { WorkspaceMetadata } from "../../domain/workspace-schema.ts";
 
 /**
- * Strongly-typed container holding all 24 Layer 2 Coordinator instances
+ * Strongly-typed container holding all 25 Layer 2 Coordinator instances
  * orchestrated by WorldMapFacade.
  */
 export interface FacadeCoordinators {
+  readonly aiGuideImportCoordinator: AiGuideImportCoordinator;
   readonly mapCoordinator: MapEngineCoordinator;
   readonly placeRepository: PlaceRepositoryManager;
   readonly filterCoordinator: FilterSearchCoordinator;

@@ -37,6 +37,7 @@ import {
   useWorldMapFacade,
   useWorldMapSnapshot,
 } from "../facade-context.tsx";
+import { AiPlaceBriefCard } from "../ai-guide-import/AiPlaceBriefCard.tsx";
 import { WeatherInfoWidget } from "../weather/WeatherInfoWidget.tsx";
 import { TransitAdvisorWidget } from "./TransitAdvisorWidget.tsx";
 
@@ -1208,6 +1209,17 @@ export function LocationPreviewCard({
         coordinates={inspectedLocation.coordinates}
         placeName={inspectedLocation.title}
         distanceFromUserKm={inspectedLocation.distanceFromUserKm}
+      />
+
+      {/* On-Demand Single-Place Local Ollama AI Travel Brief (Desktop Studio only) */}
+      <AiPlaceBriefCard
+        placeId={matchedSavedPlaceForInspection?.id ?? null}
+        title={inspectedLocation.title}
+        address={inspectedLocation.address}
+        city={inspectedLocation.city}
+        countryCode={inspectedLocation.countryCode}
+        category={inspectedLocation.suggestedCategory}
+        coordinates={inspectedLocation.coordinates}
       />
 
       {/* Best-Effort Public Wikipedia Landmark Summary (omitted gracefully when absent) */}

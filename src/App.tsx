@@ -15,6 +15,8 @@ import {
   UI_Z_INDEX,
 } from "./components/ui-layout.ts";
 import { useIsMobileViewport } from "./components/useMobileViewport.ts";
+import { AiGuideImportModal } from "./features/ai-guide-import/AiGuideImportModal.tsx";
+import { AiTripAdvisorModal } from "./features/ai-guide-import/AiTripAdvisorModal.tsx";
 import { AnalyticsDrawer } from "./features/analytics-drawer/AnalyticsDrawer.tsx";
 import { CountryHub } from "./features/country-hub/CountryHub.tsx";
 import { RightEdgeFloatingDock } from "./features/desktop-dock/RightEdgeFloatingDock.tsx";
@@ -45,6 +47,8 @@ import { TripPlannerPanel } from "./features/trip-planner/TripPlannerPanel.tsx";
 export function App() {
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [aiGuideModalOpen, setAiGuideModalOpen] = useState(false);
+  const [aiTripAdvisorOpen, setAiTripAdvisorOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [quickAddModalOpen, setQuickAddModalOpen] = useState(false);
   const [featureGuideOpen, setFeatureGuideOpen] = useState(false);
@@ -271,6 +275,7 @@ export function App() {
             onToolbarHeightChange={setToolbarHeightPx}
             onOpenSearchModal={() => setSearchModalOpen(true)}
             onOpenImportModal={() => setImportModalOpen(true)}
+            onOpenAiGuideModal={() => setAiGuideModalOpen(true)}
             onOpenShareModal={() => setShareModalOpen(true)}
             onOpenFeatureGuide={() => setFeatureGuideOpen(true)}
             isAnalyticsMinimized={desktopMinimized.analytics}
@@ -291,6 +296,7 @@ export function App() {
                   }));
                 }}
                 desktopWidthPx={desktopPanelsLayout.leftPanelWidthPx}
+                onOpenAiTripAdvisor={() => setAiTripAdvisorOpen(true)}
               />
               <AnalyticsDrawer
                 isMinimized={desktopMinimized.analytics}
@@ -392,6 +398,18 @@ export function App() {
             isOpen={importModalOpen}
             onClose={() => setImportModalOpen(false)}
           />
+          {!isMobile && facade.isLocalAiSupported() && (
+            <>
+              <AiGuideImportModal
+                isOpen={aiGuideModalOpen}
+                onClose={() => setAiGuideModalOpen(false)}
+              />
+              <AiTripAdvisorModal
+                isOpen={aiTripAdvisorOpen}
+                onClose={() => setAiTripAdvisorOpen(false)}
+              />
+            </>
+          )}
           <ShareExportModal
             isOpen={shareModalOpen}
             onClose={() => setShareModalOpen(false)}

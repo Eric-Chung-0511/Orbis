@@ -274,6 +274,7 @@ describe("Three-Layer Facade & OOP Architecture Boundaries (Stage 7B)", () => {
 
     const serviceBoundCoordinators = coordinatorFiles.filter(
       (f) =>
+        f.endsWith("AiGuideImportCoordinator.ts") ||
         f.endsWith("CountryIntelCoordinator.ts") ||
         f.endsWith("GeocodingCoordinator.ts") ||
         f.endsWith("LocationInspectCoordinator.ts") ||
@@ -333,7 +334,7 @@ describe("Three-Layer Facade & OOP Architecture Boundaries (Stage 7B)", () => {
       unclassifiedCoordinators,
       `Every coordinator in src/coordinators/ must be classified in architecture-boundaries.test.ts:\n${unclassifiedCoordinators.join("\n")}`,
     ).toEqual([]);
-    expect(classifiedCoordinatorFiles.size).toBe(24);
+    expect(classifiedCoordinatorFiles.size).toBe(25);
   });
 
   it("enforces Layer 3 Domain has zero framework or engine dependencies (zod only)", () => {

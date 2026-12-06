@@ -1,3 +1,7 @@
+export {
+  OllamaLocalClient,
+  type OllamaLocalClientOptions,
+} from "./ai/OllamaLocalClient.ts";
 export { PlaceApiClient } from "./PlaceApiClient.ts";
 export type { PlaceApiClientOptions } from "./PlaceApiClient.ts";
 export { WorkspaceApiClient } from "./WorkspaceApiClient.ts";

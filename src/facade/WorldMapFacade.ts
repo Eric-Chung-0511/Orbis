@@ -1,4 +1,5 @@
 import {
+  AiGuideImportCoordinator,
   AnalyticsCoordinator,
   BasemapStyleCoordinator,
   BookmarkCoordinator,
@@ -24,6 +25,17 @@ import {
   WeatherCoordinator,
   WorldClockCoordinator,
   WorkspaceDatasetManager,
+} from "../coordinators/index.ts";
+import type {
+  AiGuideCommitResult,
+  AiGuideImportCandidate,
+  AiGuideImportResult,
+  AiPlaceDetailBrief,
+  AiTripAdviceResult,
+  OllamaConnectionStatus,
+} from "../domain/ai-guide-schema.ts";
+import type {
+  AiGuideProgressEvent,
 } from "../coordinators/index.ts";
 import type { CameraBookmark } from "../domain/bookmark-schema.ts";
 import type {
@@ -128,6 +140,7 @@ import { SnapshotAssembler } from "./internal/SnapshotAssembler.ts";
 
 export interface WorldMapFacadeDependencies {
   readonly appMode?: AppMode;
+  readonly aiGuideImportCoordinator?: AiGuideImportCoordinator;
   readonly mapCoordinator?: MapEngineCoordinator;
   readonly placeRepository?: PlaceRepositoryManager;
   readonly filterCoordinator?: FilterSearchCoordinator;
@@ -196,6 +209,9 @@ export class WorldMapFacade {
       deps.analyticsCoordinator ?? new AnalyticsCoordinator();
 
     this.coordinators = {
+      aiGuideImportCoordinator:
+        deps.aiGuideImportCoordinator ??
+        new AiGuideImportCoordinator({ appMode: this.appMode }),
       mapCoordinator,
       placeRepository:
         deps.placeRepository ?? storageCoordinators.placeRepository,
@@ -790,6 +806,81 @@ export class WorldMapFacade {
 
   public clearSearchHistory(): void {
     this.outingExploration.clearSearchHistory();
+  }
+
+  // ---- Optional Local Ollama AI Guide Import (Desktop Studio Only) ----
+
+  public isLocalAiSupported(): boolean {
+    return this.outingExploration.isLocalAiSupported();
+  }
+
+  public async probeLocalOllama(): Promise<OllamaConnectionStatus> {
+    return this.outingExploration.probeLocalOllama();
+  }
+
+  public setPreferredOllamaModel(modelName: string): void {
+    this.outingExploration.setPreferredOllamaModel(modelName);
+  }
+
+  public async extractTravelGuideWithOllama(input: {
+    readonly model: string;
+    readonly text: string;
+    readonly imagesBase64?: readonly string[];
+    readonly regionHint?: string;
+    readonly onProgress?: (event: AiGuideProgressEvent) => void;
+  }): Promise<AiGuideImportResult> {
+    this.assertStudioMode("extractTravelGuideWithOllama");
+    return this.outingExploration.extractTravelGuideWithOllama(input);
+  }
+
+  public async retryAiGuideCandidateGeocode(
+    queryText: string,
+    regionContext?: string,
+  ): Promise<readonly GeocodingResult[]> {
+    return this.outingExploration.retryAiGuideCandidateGeocode(
+      queryText,
+      regionContext,
+    );
+  }
+
+  public async commitAiGuideImportCandidates(
+    candidates: readonly AiGuideImportCandidate[],
+  ): Promise<AiGuideCommitResult> {
+    this.assertStudioMode("commitAiGuideImportCandidates");
+    return this.outingExploration.commitAiGuideImportCandidates(candidates);
+  }
+
+  public async analyzeItineraryWithOllama(input?: {
+    readonly model?: string;
+    readonly places?: readonly PlaceFeature[];
+    readonly activeFilterLabel?: string;
+    readonly onProgress?: (event: AiGuideProgressEvent) => void;
+  }): Promise<AiTripAdviceResult> {
+    this.assertStudioMode("analyzeItineraryWithOllama");
+    return this.outingExploration.analyzeItineraryWithOllama(input);
+  }
+
+  public async appendAiTipToPlaceNote(
+    placeId: string,
+    tipText: string,
+  ): Promise<PlaceFeature> {
+    this.assertStudioMode("appendAiTipToPlaceNote");
+    return this.outingExploration.appendAiTipToPlaceNote(placeId, tipText);
+  }
+
+  public async enrichPlaceWithOllama(input: {
+    readonly model?: string;
+    readonly title: string;
+    readonly address?: string;
+    readonly city?: string;
+    readonly countryCode?: string;
+    readonly category?: PlaceCategory;
+    readonly existingNote?: string;
+    readonly coordinates?: Coordinates;
+    readonly forceRefresh?: boolean;
+  }): Promise<AiPlaceDetailBrief> {
+    this.assertStudioMode("enrichPlaceWithOllama");
+    return this.outingExploration.enrichPlaceWithOllama(input);
   }
 
   public inspectGeocodingResult(result: GeocodingResult): void {
@@ -1722,6 +1813,7 @@ export class WorldMapFacade {
 
   public setStatusFilter(status: PlaceStatusFilter): void {
     this.coordinators.filterCoordinator.setStatus(status);
+    this.reconcileSelectionWithFilteredPlaces();
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
     this.publish();
@@ -1753,6 +1845,7 @@ export class WorldMapFacade {
 
   public setCategoryFilter(category: PlaceCategoryFilter): void {
     this.coordinators.filterCoordinator.setCategory(category);
+    this.reconcileSelectionWithFilteredPlaces();
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
     this.publish();
@@ -1760,7 +1853,9 @@ export class WorldMapFacade {
 
   public setTagFilter(tag: string | null): void {
     const current = this.coordinators.filterCoordinator.getCriteria().tag;
-    this.coordinators.filterCoordinator.setTag(current === tag ? null : tag);
+    const nextTag = current === tag ? null : tag;
+    this.coordinators.filterCoordinator.setTag(nextTag);
+    this.reconcileSelectionWithFilteredPlaces({ fitCamera: nextTag !== null });
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
     this.publish();
@@ -1769,12 +1864,50 @@ export class WorldMapFacade {
   public setCompanionFilter(companion: string | null): void {
     const current =
       this.coordinators.filterCoordinator.getCriteria().companion ?? null;
-    this.coordinators.filterCoordinator.setCompanion(
-      current === companion ? null : companion,
-    );
+    const nextCompanion = current === companion ? null : companion;
+    this.coordinators.filterCoordinator.setCompanion(nextCompanion);
+    this.reconcileSelectionWithFilteredPlaces({
+      fitCamera: nextCompanion !== null,
+    });
     this.syncMapAndAnalytics();
     void this.runEngineAnalyticsNow();
     this.publish();
+  }
+
+  private reconcileSelectionWithFilteredPlaces(options?: {
+    readonly fitCamera?: boolean;
+  }): void {
+    const filtered = this.coordinators.filterCoordinator.filterPlaces(
+      this.coordinators.placeRepository.getAllPlaces(),
+    );
+
+    if (
+      this.state.selectedPlaceId &&
+      !filtered.some((place) => place.id === this.state.selectedPlaceId)
+    ) {
+      this.state.selectedPlaceId = null;
+      if (this.state.editorMode === "view") {
+        this.state.editorMode = "closed";
+      }
+      this.coordinators.mapCoordinator.setSelectedPlaceId?.(null);
+    }
+
+    if (options?.fitCamera && filtered.length > 0) {
+      if (filtered.length === 1) {
+        this.coordinators.mapCoordinator.flyTo?.({
+          center: filtered[0]!.geometry.coordinates,
+          zoom: 15.2,
+          pitch: 35,
+          durationMs: 900,
+        });
+      } else {
+        this.coordinators.mapCoordinator.fitToFeatures?.(filtered, {
+          maxZoom: 14.5,
+          padding: 90,
+          durationMs: 1000,
+        });
+      }
+    }
   }
 
   public getPlaceCompanions(place: PlaceFeature): string[] {
