@@ -6,6 +6,8 @@ const PHOTON_PREFIX: &str = "https://photon.komoot.io/";
 const NOMINATIM_PREFIX: &str = "https://nominatim.openstreetmap.org/";
 const ZH_WIKIPEDIA_SUMMARY_PREFIX: &str = "https://zh.wikipedia.org/api/rest_v1/page/summary/";
 const EN_WIKIPEDIA_SUMMARY_PREFIX: &str = "https://en.wikipedia.org/api/rest_v1/page/summary/";
+const JA_WIKIPEDIA_SUMMARY_PREFIX: &str = "https://ja.wikipedia.org/api/rest_v1/page/summary/";
+const KO_WIKIPEDIA_SUMMARY_PREFIX: &str = "https://ko.wikipedia.org/api/rest_v1/page/summary/";
 const OVERPASS_MIRROR_URLS: [&str; 3] = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
@@ -119,9 +121,11 @@ fn validate_wikipedia_summary_url(raw_url: &str) -> Result<String, String> {
     }
     if !trimmed.starts_with(ZH_WIKIPEDIA_SUMMARY_PREFIX)
         && !trimmed.starts_with(EN_WIKIPEDIA_SUMMARY_PREFIX)
+        && !trimmed.starts_with(JA_WIKIPEDIA_SUMMARY_PREFIX)
+        && !trimmed.starts_with(KO_WIKIPEDIA_SUMMARY_PREFIX)
     {
         return Err(
-            "URL blocked by Wikipedia SSRF allowlist: only zh.wikipedia.org/api/rest_v1/page/summary/ and en.wikipedia.org/api/rest_v1/page/summary/ are permitted."
+            "URL blocked by Wikipedia SSRF allowlist: only zh/en/ja/ko wikipedia.org /api/rest_v1/page/summary/ endpoints are permitted."
                 .to_string(),
         );
     }

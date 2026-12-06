@@ -131,13 +131,16 @@ export class OutingExplorationController {
       readonly debounced?: boolean;
       readonly limit?: number;
       readonly biasCenter?: Coordinates;
+      readonly scope?: "viewport" | "global";
     } = {},
   ): Promise<readonly GeocodingResult[]> {
     const { localeCoordinator, geocodingCoordinator } = this.ctx.coordinators;
     const locale = localeCoordinator.getLocale();
     const limit = options.limit ?? 6;
     const biasCenter =
-      options.biasCenter ?? this.resolveSearchLocationBias(locale);
+      options.scope === "global"
+        ? undefined
+        : (options.biasCenter ?? this.resolveSearchLocationBias());
     if (options.debounced) {
       return geocodingCoordinator.searchPlacesDebounced(query, locale, limit, {
         biasCenter,
@@ -148,19 +151,16 @@ export class OutingExplorationController {
     });
   }
 
-  private resolveSearchLocationBias(
-    locale: LocaleCode,
-  ): Coordinates | undefined {
+  private resolveSearchLocationBias(): Coordinates | undefined {
     const { coordinators, state } = this.ctx;
-    if (state.userGpsLocation) {
-      return state.userGpsLocation;
-    }
+    // Current map viewport takes precedence whenever zoomed into a country/city
+    // so flying to Tokyo and searching "Lumine百貨" biases to Tokyo, not home GPS.
     const camera = coordinators.mapCoordinator.getLiveCameraState();
     if (Number.isFinite(camera.zoom) && camera.zoom >= 4.5) {
       return [camera.lng, camera.lat];
     }
-    if (locale === "zh-TW") {
-      return [121.5645, 25.0339];
+    if (state.userGpsLocation) {
+      return state.userGpsLocation;
     }
     return undefined;
   }
@@ -206,6 +206,7 @@ export class OutingExplorationController {
     state.inspectedLocation = {
       ...initial,
       isLoadingWiki: eligibleForWiki,
+      isLoadingOsmDetails: true,
     };
 
     this.recordPreviousCameraBeforeJump();
@@ -229,8 +230,20 @@ export class OutingExplorationController {
     });
 
     if (eligibleForWiki) {
-      void this.resolveInspectionWikipedia(seq, initial.title, locale);
+      void this.resolveInspectionWikipedia(
+        seq,
+        initial.title,
+        locale,
+        result.countryCode,
+      );
     }
+    void this.resolveInspectionOsmDetails(
+      seq,
+      initial.coordinates,
+      initial.title,
+      locale,
+      result.countryCode,
+    );
 
     this.ctx.publish();
   }
@@ -305,6 +318,7 @@ export class OutingExplorationController {
         state.inspectedLocation = {
           ...merged,
           isLoadingWiki: eligibleForWiki,
+          isLoadingOsmDetails: true,
         };
         coordinators.mapCoordinator.setInspectionPin?.({
           coordinates: merged.coordinates,
@@ -319,8 +333,20 @@ export class OutingExplorationController {
         this.ctx.publish();
 
         if (eligibleForWiki) {
-          void this.resolveInspectionWikipedia(seq, merged.title, locale);
+          void this.resolveInspectionWikipedia(
+            seq,
+            merged.title,
+            locale,
+            merged.countryCode,
+          );
         }
+        void this.resolveInspectionOsmDetails(
+          seq,
+          merged.coordinates,
+          merged.title,
+          locale,
+          merged.countryCode,
+        );
       })
       .catch(() => {
         if (seq !== state.inspectionSequence || !state.inspectedLocation) {
@@ -330,6 +356,7 @@ export class OutingExplorationController {
           ...state.inspectedLocation,
           isResolvingDetails: false,
           isLoadingWiki: false,
+          isLoadingOsmDetails: false,
         };
         this.ctx.publish();
       });
@@ -339,12 +366,15 @@ export class OutingExplorationController {
     seq: number,
     title: string,
     locale: LocaleCode,
+    countryCode?: string,
+    osmWikipediaTag?: string,
   ): Promise<void> {
     const { coordinators, state } = this.ctx;
     const summary =
       await coordinators.locationInspectCoordinator.fetchWikipediaSummary(
         title,
         locale,
+        { countryCode, osmWikipediaTag },
       );
     if (seq !== state.inspectionSequence || !state.inspectedLocation) {
       return;
@@ -352,9 +382,66 @@ export class OutingExplorationController {
     state.inspectedLocation = {
       ...state.inspectedLocation,
       isLoadingWiki: false,
-      wikipedia: summary,
+      wikipedia: summary ?? state.inspectedLocation.wikipedia,
     };
     this.ctx.publish();
+  }
+
+  private async resolveInspectionOsmDetails(
+    seq: number,
+    coordinates: Coordinates,
+    title: string,
+    locale: LocaleCode,
+    countryCode?: string,
+  ): Promise<void> {
+    const { coordinators, state } = this.ctx;
+    try {
+      const details =
+        await coordinators.locationInspectCoordinator.fetchOsmVenueDetails(
+          coordinates,
+          title,
+        );
+      if (seq !== state.inspectionSequence || !state.inspectedLocation) {
+        return;
+      }
+      const enriched =
+        coordinators.locationInspectCoordinator.mergeOsmVenueDetails(
+          state.inspectedLocation,
+          details,
+        );
+      state.inspectedLocation = enriched;
+      this.ctx.publish();
+
+      // If OSM carries an explicit wikipedia tag (e.g. `ja:ルミネ`) and we don't
+      // have a summary/cover photo yet, trigger a targeted Wikipedia lookup!
+      if (
+        details?.osmWikipediaTag &&
+        !enriched.wikipedia &&
+        !enriched.isLoadingWiki
+      ) {
+        state.inspectedLocation = {
+          ...state.inspectedLocation,
+          isLoadingWiki: true,
+        };
+        this.ctx.publish();
+        void this.resolveInspectionWikipedia(
+          seq,
+          enriched.title,
+          locale,
+          countryCode ?? enriched.countryCode,
+          details.osmWikipediaTag,
+        );
+      }
+    } catch {
+      if (seq !== state.inspectionSequence || !state.inspectedLocation) {
+        return;
+      }
+      state.inspectedLocation = {
+        ...state.inspectedLocation,
+        isLoadingOsmDetails: false,
+      };
+      this.ctx.publish();
+    }
   }
 
   public clearInspectedLocation(): void {
@@ -734,7 +821,7 @@ export class OutingExplorationController {
           typeof liveZoom === "number" && Number.isFinite(liveZoom)
             ? liveZoom
             : this.ctx.state.currentZoom;
-        if (effectiveZoom < 14.5) {
+        if (effectiveZoom < 13.5) {
           nearbyDiscoveryCoordinator.appendZoomInGuidance(
             this.ctx.t("nearby.zoomInForFallbackHint"),
             outcome.requestId,

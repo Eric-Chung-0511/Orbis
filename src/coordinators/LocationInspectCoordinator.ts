@@ -8,15 +8,22 @@ import {
   type InspectedLocationState,
   type LocaleCode,
   type MapRenderedFeatureHint,
+  type NearbySavedPlaceHint,
+  type OsmVenueDetails,
   type PlaceFeature,
   type ReverseGeocodingPrefill,
   type WikipediaSummaryData,
 } from "../domain/index.ts";
-import { WikipediaSummaryClient } from "../services/index.ts";
+import {
+  OverpassNearbyClient,
+  WikipediaSummaryClient,
+  type WikipediaFetchOptions,
+} from "../services/index.ts";
 
 export interface LocationInspectCoordinatorOptions {
   readonly appMode?: AppMode;
   readonly wikipediaClient?: WikipediaSummaryClient;
+  readonly overpassClient?: OverpassNearbyClient;
   readonly geodesicTool?: GeodesicGeometryTool;
 }
 
@@ -50,6 +57,7 @@ function pickBestRenderedFeatureName(
  */
 export class LocationInspectCoordinator {
   private readonly wikipediaClient: WikipediaSummaryClient;
+  private readonly overpassClient: OverpassNearbyClient;
   private readonly geodesicTool: GeodesicGeometryTool;
   private seqCounter = 0;
 
@@ -57,6 +65,9 @@ export class LocationInspectCoordinator {
     this.wikipediaClient =
       options.wikipediaClient ??
       new WikipediaSummaryClient({ appMode: options.appMode });
+    this.overpassClient =
+      options.overpassClient ??
+      new OverpassNearbyClient({ appMode: options.appMode });
     this.geodesicTool = options.geodesicTool ?? new GeodesicGeometryTool();
   }
 
@@ -203,8 +214,55 @@ export class LocationInspectCoordinator {
   public async fetchWikipediaSummary(
     title: string,
     locale: LocaleCode,
+    options?: WikipediaFetchOptions,
   ): Promise<WikipediaSummaryData | null> {
-    return this.wikipediaClient.fetchSummary(title, locale);
+    return this.wikipediaClient.fetchSummary(title, locale, options);
+  }
+
+  public async fetchOsmVenueDetails(
+    coordinates: Coordinates,
+    title: string,
+  ): Promise<OsmVenueDetails | null> {
+    return this.overpassClient.fetchVenueDetails({ coordinates, title });
+  }
+
+  /**
+   * Merges enriched OSM venue details (opening hours, website, floor, cuisine,
+   * accessibility, and upgraded venue category) into the inspected location.
+   */
+  public mergeOsmVenueDetails(
+    current: InspectedLocationState,
+    details: OsmVenueDetails | null,
+  ): InspectedLocationState {
+    if (!details) {
+      return {
+        ...current,
+        isLoadingOsmDetails: false,
+      };
+    }
+
+    const isGenericCurrentCategory =
+      current.categoryLabel["zh-TW"] === "街道地址" ||
+      current.categoryLabel["zh-TW"] === "選取位置" ||
+      current.categoryLabel["zh-TW"] === "建築物" ||
+      current.categoryLabel["zh-TW"] === "地標";
+
+    const upgradedCategory =
+      isGenericCurrentCategory && (details.osmKey || details.osmValue)
+        ? normalizeLocationCategory(details.osmKey, details.osmValue)
+        : null;
+
+    return {
+      ...current,
+      isLoadingOsmDetails: false,
+      osmDetails: details,
+      ...(upgradedCategory
+        ? {
+            categoryLabel: upgradedCategory.label,
+            suggestedCategory: upgradedCategory.suggestedCategory,
+          }
+        : {}),
+    };
   }
 
   public isTitleEligibleForWikipedia(
@@ -232,5 +290,48 @@ export class LocationInspectCoordinator {
       return null;
     }
     return findMatchingSavedPlace(state.coordinates, state.title, places);
+  }
+
+  /**
+   * Pure local proximity search returning up to `maxItems` saved places from
+   * the user's active workspace within `maxRadiusMeters` (default 2.5 km) of
+   * the inspected location, excluding any already-matched duplicate pin.
+   */
+  public findNearbySavedPlaces(
+    state: InspectedLocationState | null,
+    places: readonly PlaceFeature[],
+    options?: {
+      readonly excludePlaceId?: string | null;
+      readonly maxRadiusMeters?: number;
+      readonly maxItems?: number;
+    },
+  ): readonly NearbySavedPlaceHint[] {
+    if (!state || places.length === 0) {
+      return [];
+    }
+    const maxRadiusMeters = options?.maxRadiusMeters ?? 2_500;
+    const maxItems = options?.maxItems ?? 3;
+    const excludeId = options?.excludePlaceId ?? null;
+
+    const hints: NearbySavedPlaceHint[] = [];
+    for (const place of places) {
+      if (excludeId && place.id === excludeId) {
+        continue;
+      }
+      const distKm = this.geodesicTool.haversineDistanceKm(
+        state.coordinates,
+        place.geometry.coordinates,
+      );
+      if (!Number.isFinite(distKm)) {
+        continue;
+      }
+      const distanceMeters = Math.max(0, Math.round(distKm * 1000));
+      if (distanceMeters <= maxRadiusMeters) {
+        hints.push({ place, distanceMeters });
+      }
+    }
+
+    hints.sort((a, b) => a.distanceMeters - b.distanceMeters);
+    return hints.slice(0, maxItems);
   }
 }

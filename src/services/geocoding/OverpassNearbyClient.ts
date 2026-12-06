@@ -11,6 +11,7 @@ import {
   type NearbyIntentCategory,
   type NearbyPoiItem,
   type NearbyRadiusMeters,
+  type OsmVenueDetails,
   type TransitStopItem,
 } from "../../domain/index.ts";
 import { StorageAdapterFactory } from "../storage/StorageAdapterFactory.ts";
@@ -272,6 +273,10 @@ export class OverpassNearbyClient {
   private readonly geodesicTool = new GeodesicGeometryTool();
   private readonly cache = new Map<string, CachedOverpassEntry>();
   private readonly transitCache = new Map<string, CachedTransitEntry>();
+  private readonly venueDetailsCache = new Map<
+    string,
+    { readonly data: OsmVenueDetails | null; readonly cachedAtMs: number }
+  >();
   private readonly mirrorHealth = new Map<string, MutableMirrorHealth>();
 
   public constructor(options: OverpassNearbyClientOptions = {}) {
@@ -882,9 +887,223 @@ export class OverpassNearbyClient {
     };
   }
 
+  /**
+   * Lightweight, cached single-point OSM venue metadata lookup (opening hours,
+   * website, floor level, cuisine, accessibility, and OSM `wikipedia` tag)
+   * using the existing free Overpass mirrors. Silently resolves to `null` on
+   * offline / timeout / headless test environments.
+   */
+  public async fetchVenueDetails(params: {
+    readonly coordinates: Coordinates;
+    readonly title?: string;
+    readonly signal?: AbortSignal;
+  }): Promise<OsmVenueDetails | null> {
+    if (params.signal?.aborted) {
+      return null;
+    }
+    if (!this.hasCustomFetch && typeof window === "undefined") {
+      return null;
+    }
+
+    const [lng, lat] = params.coordinates;
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+      return null;
+    }
+
+    const cleanTitle = (params.title ?? "").trim().toLowerCase();
+    const cacheKey = `venue:${lng.toFixed(4)},${lat.toFixed(4)}:${cleanTitle}`;
+    const now = this.nowProvider();
+    const cached = this.venueDetailsCache.get(cacheKey);
+    if (cached && now - cached.cachedAtMs < this.cacheTtlMs) {
+      return cached.data;
+    }
+
+    if (!this.isOnlineProvider()) {
+      return null;
+    }
+
+    const query = [
+      "[out:json][timeout:6];",
+      `(nwr(around:45,${lat.toFixed(6)},${lng.toFixed(6)})["name"];);`,
+      "out center tags 12;",
+    ].join("");
+
+    const candidateMirrors = this.selectMirrorsForAttempt(now).slice(0, 2);
+    for (const mirrorUrl of candidateMirrors) {
+      if (params.signal?.aborted) {
+        return null;
+      }
+      try {
+        const rawJson = await this.executeSingleMirrorRequest(
+          mirrorUrl,
+          query,
+          params.signal,
+        );
+        const completedAt = this.nowProvider();
+        this.markMirrorHealthy(mirrorUrl, completedAt);
+        const details = this.extractBestVenueDetails(
+          rawJson,
+          params.coordinates,
+          params.title ?? "",
+        );
+        this.venueDetailsCache.set(cacheKey, {
+          data: details,
+          cachedAtMs: completedAt,
+        });
+        return details;
+      } catch (error) {
+        this.markMirrorFailed(mirrorUrl, error, this.nowProvider());
+      }
+    }
+
+    return null;
+  }
+
+  private extractBestVenueDetails(
+    raw: unknown,
+    anchor: Coordinates,
+    targetTitle: string,
+  ): OsmVenueDetails | null {
+    const parsed = raw as {
+      readonly elements?: ReadonlyArray<{
+        readonly lat?: number;
+        readonly lon?: number;
+        readonly center?: { readonly lat?: number; readonly lon?: number };
+        readonly tags?: Readonly<Record<string, string>>;
+      }>;
+    };
+    const elements = parsed?.elements;
+    if (!Array.isArray(elements) || elements.length === 0) {
+      return null;
+    }
+
+    const normTarget = targetTitle.trim().toLowerCase().replace(/\s+/g, "");
+    let bestTags: Readonly<Record<string, string>> | null = null;
+    let bestScore = -1;
+
+    for (const el of elements) {
+      const tags = el?.tags;
+      if (!tags) {
+        continue;
+      }
+      const elLat = el.lat ?? el.center?.lat;
+      const elLon = el.lon ?? el.center?.lon;
+      const distMeters =
+        typeof elLat === "number" && typeof elLon === "number"
+          ? this.geodesicTool.haversineDistanceKm(anchor, [elLon, elLat]) * 1000
+          : 45;
+
+      const candidateNames = [
+        tags["name"],
+        tags["name:zh-Hant"],
+        tags["name:zh"],
+        tags["name:en"],
+        tags["name:ja"],
+        tags["name:ko"],
+        tags["brand"],
+      ]
+        .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        .map((v) => v.trim().toLowerCase().replace(/\s+/g, ""));
+
+      let score = Math.max(0, 45 - distMeters);
+      if (normTarget.length >= 2) {
+        if (candidateNames.some((n) => n === normTarget)) {
+          score += 120;
+        } else if (
+          candidateNames.some(
+            (n) => n.includes(normTarget) || normTarget.includes(n),
+          )
+        ) {
+          score += 65;
+        }
+      }
+      if (tags["opening_hours"]) score += 18;
+      if (tags["website"] || tags["contact:website"]) score += 14;
+      if (tags["wikipedia"]) score += 12;
+      if (tags["shop"] || tags["amenity"] || tags["tourism"]) score += 10;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestTags = tags;
+      }
+    }
+
+    if (!bestTags) {
+      return null;
+    }
+
+    const rawWebsite = (
+      bestTags["website"] ??
+      bestTags["contact:website"] ??
+      ""
+    ).trim();
+    const safeWebsite = /^https?:\/\/[^\s]+$/i.test(rawWebsite)
+      ? rawWebsite
+      : undefined;
+    const openingHours = bestTags["opening_hours"]?.trim() || undefined;
+    const phone = (bestTags["phone"] ?? bestTags["contact:phone"] ?? "").trim() || undefined;
+    const level = bestTags["level"]?.trim() || undefined;
+    const rawCuisine = bestTags["cuisine"]?.trim();
+    const cuisine = rawCuisine
+      ? rawCuisine
+          .split(/[;,]/)
+          .map((item) => item.trim().replace(/_/g, " "))
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(" · ")
+      : undefined;
+    const rawWheelchair = bestTags["wheelchair"]?.trim().toLowerCase();
+    const wheelchair: "yes" | "limited" | "no" | undefined =
+      rawWheelchair === "yes" ||
+      rawWheelchair === "limited" ||
+      rawWheelchair === "no"
+        ? rawWheelchair
+        : undefined;
+    const osmWikipediaTag = bestTags["wikipedia"]?.trim() || undefined;
+    const brand = bestTags["brand"]?.trim() || undefined;
+
+    let osmKey: string | undefined;
+    let osmValue: string | undefined;
+    for (const key of ["shop", "amenity", "tourism", "leisure", "railway", "building"] as const) {
+      const val = bestTags[key]?.trim();
+      if (val && val !== "yes") {
+        osmKey = key;
+        osmValue = val;
+        break;
+      }
+    }
+
+    if (
+      !openingHours &&
+      !safeWebsite &&
+      !phone &&
+      !level &&
+      !cuisine &&
+      !wheelchair &&
+      !osmWikipediaTag &&
+      !osmValue
+    ) {
+      return null;
+    }
+
+    return {
+      ...(openingHours ? { openingHours } : {}),
+      ...(safeWebsite ? { website: safeWebsite } : {}),
+      ...(phone ? { phone } : {}),
+      ...(level ? { level } : {}),
+      ...(cuisine ? { cuisine } : {}),
+      ...(wheelchair ? { wheelchair } : {}),
+      ...(osmKey ? { osmKey } : {}),
+      ...(osmValue ? { osmValue } : {}),
+      ...(osmWikipediaTag ? { osmWikipediaTag } : {}),
+      ...(brand ? { brand } : {}),
+    };
+  }
+
   public clearCache(): void {
     this.cache.clear();
     this.transitCache.clear();
+    this.venueDetailsCache.clear();
     if (this.persistentStorage) {
       try {
         if (typeof this.persistentStorage.removeItem === "function") {

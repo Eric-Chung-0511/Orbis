@@ -70,6 +70,22 @@ export class SnapshotAssembler {
         activeWorkspace,
       );
 
+    const matchedSavedPlaceForInspection =
+      coordinators.locationInspectCoordinator.findMatchingSavedPlace(
+        state.inspectedLocation,
+        places,
+      );
+    const nearbySavedPlacesForInspection =
+      coordinators.locationInspectCoordinator.findNearbySavedPlaces(
+        state.inspectedLocation,
+        places,
+        {
+          excludePlaceId: matchedSavedPlaceForInspection?.id ?? null,
+          maxRadiusMeters: 2_500,
+          maxItems: 3,
+        },
+      );
+
     return {
       appMode,
       isReadOnly: appMode === "viewer",
@@ -158,11 +174,8 @@ export class SnapshotAssembler {
         ? (coordinators.placeRepository.getById(state.selectedPlaceId) ?? null)
         : null,
       inspectedLocation: state.inspectedLocation,
-      matchedSavedPlaceForInspection:
-        coordinators.locationInspectCoordinator.findMatchingSavedPlace(
-          state.inspectedLocation,
-          places,
-        ),
+      matchedSavedPlaceForInspection,
+      nearbySavedPlacesForInspection,
       transitLookup:
         coordinators.nearbyDiscoveryCoordinator.getTransitLookupState(),
       tripPlanner: coordinators.tripPlannerCoordinator.buildState(places),

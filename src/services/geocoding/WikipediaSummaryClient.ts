@@ -1,10 +1,19 @@
 import {
+  convertSimplifiedToTraditionalZhTw,
+  separateCjkAndLatinTokens,
   validateWikipediaSummaryUrl,
   type AppMode,
   type LocaleCode,
   type WikipediaSummaryData,
 } from "../../domain/index.ts";
 import { StorageAdapterFactory } from "../storage/StorageAdapterFactory.ts";
+
+export type WikipediaLang = "zh" | "en" | "ja" | "ko";
+
+export interface WikipediaFetchOptions {
+  readonly countryCode?: string;
+  readonly osmWikipediaTag?: string;
+}
 
 export interface WikipediaSummaryClientOptions {
   readonly appMode?: AppMode;
@@ -40,13 +49,73 @@ interface CachedWikiEntry {
 }
 
 const DEFAULT_WIKI_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const WIKIPEDIA_BASE_URLS: Readonly<Record<WikipediaLang, string>> = {
+  zh: "https://zh.wikipedia.org/api/rest_v1/page/summary/",
+  en: "https://en.wikipedia.org/api/rest_v1/page/summary/",
+  ja: "https://ja.wikipedia.org/api/rest_v1/page/summary/",
+  ko: "https://ko.wikipedia.org/api/rest_v1/page/summary/",
+};
+
+function sanitizeWikimediaThumbnailUrl(rawUrl?: string): string | undefined {
+  if (!rawUrl || typeof rawUrl !== "string") {
+    return undefined;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith("https://upload.wikimedia.org/")) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function parseOsmWikipediaTag(
+  rawTag?: string,
+): { readonly lang: WikipediaLang; readonly title: string } | null {
+  if (!rawTag) {
+    return null;
+  }
+  const colonIdx = rawTag.indexOf(":");
+  if (colonIdx <= 0) {
+    return null;
+  }
+  const langCandidate = rawTag.slice(0, colonIdx).trim().toLowerCase();
+  const titleCandidate = rawTag.slice(colonIdx + 1).trim();
+  if (
+    !titleCandidate ||
+    (langCandidate !== "zh" &&
+      langCandidate !== "en" &&
+      langCandidate !== "ja" &&
+      langCandidate !== "ko")
+  ) {
+    return null;
+  }
+  return { lang: langCandidate, title: titleCandidate };
+}
+
+/**
+ * Extracts a cleaner brand or landmark root when a branch name (e.g.
+ * "LUMINE新宿" -> "LUMINE", "一蘭 渋谷店" -> "一蘭") fails direct lookup.
+ */
+function extractBrandCoreTitle(rawTitle: string): string | null {
+  const spaced = separateCjkAndLatinTokens(rawTitle);
+  const latinMatch = spaced.match(/^([A-Za-z][A-Za-z0-9&'.\-]{2,})\s+[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/);
+  if (latinMatch?.[1]) {
+    return latinMatch[1].trim();
+  }
+  const branchStripped = rawTitle
+    .replace(/\s*(?:新宿|渋谷|澀谷|銀座|池袋|上野|原宿|梅田|難波|明洞|江南|弘大)?(?:本店|支店|分店|門市|百貨店?|店|1|2|EST)$/i, "")
+    .trim();
+  if (branchStripped.length >= 2 && branchStripped !== rawTitle.trim()) {
+    return branchStripped;
+  }
+  return null;
+}
 
 /**
  * Layer 3 Specialized Service Tool:
- * Best-effort, zero-API-key client fetching public landmark summaries from the
- * official Wikimedia REST v1 endpoint (`zh.wikipedia.org` / `en.wikipedia.org`).
- * Includes in-memory TTL caching (including negative 404 caching) and silently
- * resolves to `null` whenever an entry does not exist or network is unavailable.
+ * Best-effort, zero-API-key client fetching public landmark summaries and
+ * Wikimedia Commons cover photos from official Wikimedia REST v1 endpoints
+ * (`zh` / `en` / `ja` / `ko`). Includes in-memory TTL caching (including
+ * negative 404 caching) and silently resolves to `null` when unavailable.
  */
 export class WikipediaSummaryClient {
   private readonly appMode: AppMode;
@@ -75,12 +144,9 @@ export class WikipediaSummaryClient {
     this.tauriInvokeImpl = options.tauriInvokeImpl;
   }
 
-  public buildSummaryUrl(title: string, lang: "zh" | "en"): string {
+  public buildSummaryUrl(title: string, lang: WikipediaLang): string {
     const cleanTitle = title.trim().replace(/\s+/g, "_");
-    const base =
-      lang === "zh"
-        ? "https://zh.wikipedia.org/api/rest_v1/page/summary/"
-        : "https://en.wikipedia.org/api/rest_v1/page/summary/";
+    const base = WIKIPEDIA_BASE_URLS[lang];
     return validateWikipediaSummaryUrl(
       `${base}${encodeURIComponent(cleanTitle)}`,
     );
@@ -89,31 +155,91 @@ export class WikipediaSummaryClient {
   public async fetchSummary(
     rawTitle: string,
     locale: LocaleCode,
+    options: WikipediaFetchOptions = {},
   ): Promise<WikipediaSummaryData | null> {
     const title = rawTitle.trim();
-    // Skip raw coordinates, bare house numbers, or ultra-short strings
+    const osmWiki = parseOsmWikipediaTag(options.osmWikipediaTag);
+    // Skip raw coordinates, bare house numbers, or ultra-short strings (unless OSM wikipedia tag is present)
     if (
-      title.length < 2 ||
-      /^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/.test(title) ||
-      /^\d+[號号]?$/.test(title)
+      !osmWiki &&
+      (title.length < 2 ||
+        /^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/.test(title) ||
+        /^\d+[號号]?$/.test(title))
     ) {
       return null;
     }
 
-    const primaryLang: "zh" | "en" = locale === "zh-TW" ? "zh" : "en";
-    const cacheKey = `${primaryLang}:${title.toLowerCase()}`;
+    const primaryLang: WikipediaLang = locale === "zh-TW" ? "zh" : "en";
+    const country = (options.countryCode ?? "").trim().toUpperCase();
+    const cacheKey = `${primaryLang}:${country}:${(options.osmWikipediaTag ?? "").toLowerCase()}:${title.toLowerCase()}`;
     const now = this.nowProvider();
     const cached = this.cache.get(cacheKey);
     if (cached && now - cached.cachedAtMs < this.cacheTtlMs) {
       return cached.data;
     }
 
-    const data = await this.fetchByLang(title, primaryLang);
+    const candidates: Array<{ readonly lang: WikipediaLang; readonly title: string }> = [];
+    const pushCandidate = (lang: WikipediaLang, candidateTitle: string) => {
+      const clean = candidateTitle.trim();
+      if (clean.length < 2) {
+        return;
+      }
+      if (
+        !candidates.some(
+          (item) =>
+            item.lang === lang &&
+            item.title.toLowerCase() === clean.toLowerCase(),
+        )
+      ) {
+        candidates.push({ lang, title: clean });
+      }
+    };
+
+    // 1. Exact OSM `wikipedia` tag has highest accuracy (e.g. `ja:ルミネ`, `zh:新宿站`)
+    if (osmWiki) {
+      if (locale === "zh-TW" && osmWiki.lang !== "zh") {
+        pushCandidate("zh", title);
+      }
+      pushCandidate(osmWiki.lang, osmWiki.title);
+    }
+
+    // 2. Direct title lookup in UI primary language
+    pushCandidate(primaryLang, title);
+
+    // 3. Brand/landmark core fallback (e.g. "LUMINE新宿" -> "LUMINE")
+    const brandCore = extractBrandCoreTitle(title);
+    if (brandCore) {
+      pushCandidate(primaryLang, brandCore);
+    }
+
+    // 4. Local-country Wikipedia fallback for Japan/Korea + English fallback
+    if (country === "JP") {
+      pushCandidate("ja", title);
+      if (brandCore) {
+        pushCandidate("ja", brandCore);
+      }
+    } else if (country === "KR") {
+      pushCandidate("ko", title);
+    }
+    if (primaryLang !== "en") {
+      pushCandidate("en", brandCore ?? title);
+    }
+
+    // Cap upstream lookups to at most 3 attempts to remain lightweight & respectful
+    let resolved: WikipediaSummaryData | null = null;
+    for (const candidate of candidates.slice(0, 3)) {
+      const hit = await this.fetchByLang(candidate.title, candidate.lang, locale);
+      if (hit) {
+        resolved = hit;
+        break;
+      }
+    }
+
     this.cache.set(cacheKey, {
-      data,
+      data: resolved,
       cachedAtMs: this.nowProvider(),
     });
-    return data;
+    return resolved;
   }
 
   public clearCache(): void {
@@ -122,7 +248,8 @@ export class WikipediaSummaryClient {
 
   private async fetchByLang(
     title: string,
-    lang: "zh" | "en",
+    lang: WikipediaLang,
+    locale: LocaleCode,
   ): Promise<WikipediaSummaryData | null> {
     try {
       const validatedUrl = this.buildSummaryUrl(title, lang);
@@ -138,19 +265,29 @@ export class WikipediaSummaryClient {
       ) {
         return null;
       }
-      const extract = payload.extract.trim();
-      if (extract.length < 12) {
+      const rawExtract = payload.extract.trim();
+      if (rawExtract.length < 12) {
         return null;
       }
+      const extract =
+        lang === "zh" && locale === "zh-TW"
+          ? convertSimplifiedToTraditionalZhTw(rawExtract)
+          : rawExtract;
+      const rawTitleText = (payload.title ?? title).trim();
+      const normalizedTitle =
+        lang === "zh" && locale === "zh-TW"
+          ? convertSimplifiedToTraditionalZhTw(rawTitleText)
+          : rawTitleText;
+      const thumbnailUrl = sanitizeWikimediaThumbnailUrl(
+        payload.thumbnail?.source,
+      );
       return {
-        title: (payload.title ?? title).trim(),
+        title: normalizedTitle,
         extract,
         ...(payload.content_urls?.desktop?.page
           ? { pageUrl: payload.content_urls.desktop.page }
           : {}),
-        ...(payload.thumbnail?.source
-          ? { thumbnailUrl: payload.thumbnail.source }
-          : {}),
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
         lang,
       };
     } catch {

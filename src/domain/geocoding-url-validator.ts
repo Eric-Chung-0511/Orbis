@@ -69,17 +69,21 @@ export function validateGeocodingUrl(rawUrl: string): string {
 const ALLOWED_WIKIPEDIA_SUMMARY_PREFIXES = [
   "https://zh.wikipedia.org/api/rest_v1/page/summary/",
   "https://en.wikipedia.org/api/rest_v1/page/summary/",
+  "https://ja.wikipedia.org/api/rest_v1/page/summary/",
+  "https://ko.wikipedia.org/api/rest_v1/page/summary/",
 ] as const;
 
 const ALLOWED_WIKIPEDIA_HOSTS = new Set<string>([
   "zh.wikipedia.org",
   "en.wikipedia.org",
+  "ja.wikipedia.org",
+  "ko.wikipedia.org",
 ]);
 
 /**
  * Strict SSRF allowlist validator for best-effort public Wikipedia landmark summaries.
- * Permits ONLY canonical HTTPS REST v1 summary requests to `zh.wikipedia.org`
- * and `en.wikipedia.org`.
+ * Permits ONLY canonical HTTPS REST v1 summary requests to `zh`, `en`, `ja`,
+ * and `ko` Wikipedia domains.
  */
 export function validateWikipediaSummaryUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();

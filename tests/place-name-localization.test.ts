@@ -5,6 +5,7 @@ import {
   ENGLISH_SPEAKING_COUNTRY_CODES,
   NON_ENGLISH_SAME_SPELL_NAMES_ZH_TW,
   SIMPLIFIED_TO_TRADITIONAL_PLACE_OVERRIDES,
+  analyzeGeocodingQuery,
   convertSimplifiedToTraditionalZhTw,
   isEnglishSpeakingCountry,
   resolveLocalizedOsmName,
@@ -12,9 +13,14 @@ import {
 import {
   DEFAULT_BASEMAP_TEXT_FONT,
   LOCAL_IDEOGRAPH_FONT_FAMILY,
+  MapLanguageLocalizer,
+  PLACE_BOROUGH_LAYER_ID,
+  PLACE_QUARTER_LAYER_ID,
   buildLocalizedMapTextFieldExpression,
   buildNativePoiTextFieldExpression,
   resolveBasemapTextFont,
+  type LocalizableMapLike,
+  type LocalizableStyleLayer,
 } from "../src/map/index.ts";
 import {
   OverpassNearbyClient,
@@ -55,6 +61,21 @@ function evalMapLibreExpression(
       return (
         evalMapLibreExpression(args[0], props) ===
         evalMapLibreExpression(args[1], props)
+      );
+    case ">=":
+      return (
+        String(evalMapLibreExpression(args[0], props)) >=
+        String(evalMapLibreExpression(args[1], props))
+      );
+    case "<=":
+      return (
+        String(evalMapLibreExpression(args[0], props)) <=
+        String(evalMapLibreExpression(args[1], props))
+      );
+    case "<":
+      return (
+        String(evalMapLibreExpression(args[0], props)) <
+        String(evalMapLibreExpression(args[1], props))
       );
     case "all":
       return args.every((a) => Boolean(evalMapLibreExpression(a, props)));
@@ -119,7 +140,8 @@ describe("Place Name Localization — English Countries Kept, Non-English in Tra
     expect(convertSimplifiedToTraditionalZhTw("涩谷区")).toBe("澀谷區");
     expect(convertSimplifiedToTraditionalZhTw("浅草寺")).toBe("淺草寺");
     expect(convertSimplifiedToTraditionalZhTw("首尔特别市")).toBe("首爾特別市");
-    expect(convertSimplifiedToTraditionalZhTw("韩国")).toBe("南韓");
+    expect(convertSimplifiedToTraditionalZhTw("韩国")).toBe("韓國");
+    expect(convertSimplifiedToTraditionalZhTw("南韓")).toBe("韓國");
     expect(convertSimplifiedToTraditionalZhTw("法国")).toBe("法國");
     expect(convertSimplifiedToTraditionalZhTw("德国")).toBe("德國");
     expect(convertSimplifiedToTraditionalZhTw("一兰拉面 涩谷店")).toBe(
@@ -199,7 +221,7 @@ describe("Place Name Localization — English Countries Kept, Non-English in Tra
       }),
     ).toBe("麺屋 翔 本店");
 
-    // 4. Korea -> Traditional Chinese
+    // 4. Korea -> Traditional Chinese when tagged, readable romanization for Hangul roads/POIs without zh, and original for local-only venues
     expect(
       evalMapLibreExpression(zhExpr, {
         iso_a2: "KR",
@@ -207,7 +229,7 @@ describe("Place Name Localization — English Countries Kept, Non-English in Tra
         "name:en": "South Korea",
         "name:zh": "韩国",
       }),
-    ).toBe("南韓");
+    ).toBe("韓國");
     expect(
       evalMapLibreExpression(zhExpr, {
         name: "서울특별시",
@@ -215,6 +237,43 @@ describe("Place Name Localization — English Countries Kept, Non-English in Tra
         "name:zh": "首尔",
       }),
     ).toBe("首爾");
+    expect(
+      evalMapLibreExpression(zhExpr, {
+        name: "강남순환로",
+        "name:en": "Gangnamsunhwan-ro",
+        "name:latin": "Gangnamsunhwan-ro",
+      }),
+    ).toBe("Gangnamsunhwan-ro");
+    expect(
+      evalMapLibreExpression(zhExpr, {
+        name: "대항병원",
+        "name:en": "Daehang Hospital",
+      }),
+    ).toBe("Daehang Hospital");
+    expect(
+      evalMapLibreExpression(zhExpr, {
+        name: "시온한의원",
+      }),
+    ).toBe("시온한의원");
+    // Non-CJK scripts (Thai/Cyrillic) without zh fall back to English/Latin, while Taiwan & Japan Kanji stay untouched
+    expect(
+      evalMapLibreExpression(zhExpr, {
+        name: "ถนนสุขุมวิท",
+        "name:en": "Sukhumvit Road",
+      }),
+    ).toBe("Sukhumvit Road");
+    expect(
+      evalMapLibreExpression(zhExpr, {
+        name: "忠孝東路四段",
+        "name:en": "Sec 4, Zhongxiao E Rd",
+      }),
+    ).toBe("忠孝東路四段");
+    expect(
+      evalMapLibreExpression(zhExpr, {
+        name: "明治通り",
+        "name:en": "Meiji-dori",
+      }),
+    ).toBe("明治通り");
 
     // 5. France & Germany (including same-spell cities Paris & Berlin) -> Traditional Chinese
     expect(
@@ -448,6 +507,7 @@ describe("Place Name Localization — English Countries Kept, Non-English in Tra
     // 3. Every custom text symbol layer binds "text-font": resolveBasemapTextFont(map)
     const rootDir = path.resolve(process.cwd());
     const customSymbolFiles = [
+      "src/map/MapLanguageLocalizer.ts",
       "src/map/NativePoiLayerTool.ts",
       "src/map/MapLayerRenderer.ts",
       "src/map/NearbyRadarLayerRenderer.ts",
@@ -463,5 +523,220 @@ describe("Place Name Localization — English Countries Kept, Non-English in Tra
         '"text-font": resolveBasemapTextFont(map)',
       );
     }
+  });
+
+  it("injects localized borough and quarter place layers when basemap dark style omits them (Seoul districts/dongs & Tokyo quarters)", () => {
+    const layers: Array<Record<string, unknown>> = [
+      {
+        id: "place_suburb",
+        type: "symbol",
+        source: "openmaptiles",
+        "source-layer": "place",
+        filter: ["==", ["get", "class"], "suburb"],
+        layout: {
+          "text-font": ["Noto Sans Regular"],
+          "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]],
+        },
+      },
+      {
+        id: "place_city",
+        type: "symbol",
+        source: "openmaptiles",
+        "source-layer": "place",
+        filter: ["==", ["get", "class"], "city"],
+        layout: {
+          "text-font": ["Noto Sans Regular"],
+          "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]],
+        },
+      },
+    ];
+
+    const fakeMap: LocalizableMapLike = {
+      getStyle: () => ({
+        sources: { openmaptiles: { type: "vector" } },
+        layers: layers as unknown as readonly LocalizableStyleLayer[],
+      }),
+      getLayer: (id) => layers.find((layer) => layer["id"] === id),
+      addLayer: (layer, beforeId) => {
+        const record = layer as unknown as Record<string, unknown>;
+        if (beforeId) {
+          const idx = layers.findIndex((existing) => existing["id"] === beforeId);
+          if (idx >= 0) {
+            layers.splice(idx, 0, record);
+            return;
+          }
+        }
+        layers.push(record);
+      },
+      setLayoutProperty: (layerId, prop, value) => {
+        const target = layers.find((layer) => layer["id"] === layerId);
+        if (target) {
+          const existing =
+            (target["layout"] as Record<string, unknown> | undefined) ?? {};
+          target["layout"] = { ...existing, [prop]: value };
+        }
+      },
+    };
+
+    const localizer = new MapLanguageLocalizer(
+      { getMap: () => fakeMap, isStyleReady: () => true },
+      "zh-TW",
+    );
+    const updated = localizer.applyToMap();
+    expect(updated).toBe(2);
+
+    const boroughLayer = fakeMap.getLayer?.(PLACE_BOROUGH_LAYER_ID) as
+      | Record<string, unknown>
+      | undefined;
+    const quarterLayer = fakeMap.getLayer?.(PLACE_QUARTER_LAYER_ID) as
+      | Record<string, unknown>
+      | undefined;
+
+    expect(boroughLayer).toBeDefined();
+    expect(quarterLayer).toBeDefined();
+    expect(boroughLayer?.["source-layer"]).toBe("place");
+    expect(quarterLayer?.["source-layer"]).toBe("place");
+    expect(JSON.stringify(boroughLayer?.["filter"])).toContain('"borough"');
+    expect(JSON.stringify(quarterLayer?.["filter"])).toContain('"quarter"');
+    expect(
+      (boroughLayer?.["layout"] as Record<string, unknown>)["text-font"],
+    ).toEqual(["Noto Sans Regular"]);
+
+    // Switching locale to English updates supplemental borough/quarter layers too without duplicating them
+    localizer.applyToMap("en");
+    expect(layers.filter((l) => l["id"] === PLACE_BOROUGH_LAYER_ID)).toHaveLength(1);
+    expect(layers.filter((l) => l["id"] === PLACE_QUARTER_LAYER_ID)).toHaveLength(1);
+    expect(
+      (boroughLayer?.["layout"] as Record<string, unknown>)["text-field"],
+    ).toEqual(buildLocalizedMapTextFieldExpression("en"));
+    expect(
+      (quarterLayer?.["layout"] as Record<string, unknown>)["text-field"],
+    ).toEqual(buildLocalizedMapTextFieldExpression("en"));
+  });
+
+  it("normalizes compound Chinese queries (韓國首爾, 新宿Lumine百貨, Lumine百貨) and prevents Taiwan false positives", async () => {
+    // 1. "韓國首爾" -> explicit KR target + Seoul bias + clean English/spaced candidates
+    const krPlan = analyzeGeocodingQuery("韓國首爾");
+    expect(krPlan.targetCountryCode).toBe("KR");
+    expect(krPlan.targetBiasCenter).toEqual([126.978, 37.5665]);
+    expect(krPlan.candidateQueries[0]).toBe("Seoul, South Korea");
+
+    // 2. "Lumine百貨" -> clean Latin brand first so OSM Tokyo department stores match
+    const luminePlan = analyzeGeocodingQuery("Lumine百貨");
+    expect(luminePlan.targetCountryCode).toBeUndefined();
+    expect(luminePlan.candidateQueries[0]).toBe("Lumine");
+    expect(luminePlan.candidateQueries).toContain("Lumine 百貨");
+
+    // 3. "新宿Lumine百貨" -> explicit JP target + Shinjuku anchor + clean brand
+    const shinjukuLuminePlan = analyzeGeocodingQuery("新宿Lumine百貨");
+    expect(shinjukuLuminePlan.targetCountryCode).toBe("JP");
+    expect(shinjukuLuminePlan.candidateQueries[0]).toBe("Lumine Shinjuku");
+
+    // 4. PhotonGeocodingClient discards Taiwan "韓首爾" false positive for "韓國首爾" and resolves Seoul (KR)
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("Seoul")) {
+        return new Response(
+          JSON.stringify({
+            features: [
+              {
+                geometry: { type: "Point", coordinates: [121.561, 24.987] },
+                properties: {
+                  osm_id: 101,
+                  name: "韓首爾",
+                  city: "臺北市",
+                  country: "臺灣",
+                  countrycode: "TW",
+                },
+              },
+              {
+                geometry: { type: "Point", coordinates: [126.978, 37.5665] },
+                properties: {
+                  osm_id: 202,
+                  name: "首尔特别市",
+                  country: "韩国",
+                  countrycode: "KR",
+                  type: "city",
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ features: [] }), { status: 200 });
+    });
+
+    const client = new PhotonGeocodingClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    // Even when caller passes a Taipei biasCenter, "韓國首爾" overrides it to Seoul & filters out TW false positives
+    const krResults = await client.search("韓國首爾", "zh-TW", 6, {
+      biasCenter: [121.5645, 25.0339],
+    });
+    expect(krResults).toHaveLength(1);
+    expect(krResults[0]).toMatchObject({
+      countryCode: "KR",
+      title: "首爾特別市",
+    });
+    expect(requestedUrls[0]).toContain("lat=37.5665");
+    expect(requestedUrls[0]).toContain("lon=126.9780");
+
+    // 5. Searching "Lumine百貨" while viewport is in Tokyo queries "Lumine" biased to Tokyo & ranks Tokyo store #1
+    const lumineFetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          features: [
+            {
+              geometry: { type: "Point", coordinates: [2.3522, 48.8566] },
+              properties: {
+                osm_id: 301,
+                name: "Lumine Boutique Paris",
+                city: "Paris",
+                country: "France",
+                countrycode: "FR",
+              },
+            },
+            {
+              geometry: { type: "Point", coordinates: [139.7006, 35.6897] },
+              properties: {
+                osm_id: 302,
+                name: "LUMINE Shinjuku",
+                city: "新宿区",
+                country: "日本",
+                countrycode: "JP",
+                osm_key: "shop",
+                osm_value: "department_store",
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const tokyoClient = new PhotonGeocodingClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      fetchImpl: lumineFetchMock as unknown as typeof fetch,
+    });
+    const lumineHits = await tokyoClient.search("Lumine百貨", "zh-TW", 6, {
+      biasCenter: [139.7003, 35.6896],
+    });
+    expect(lumineHits[0]).toMatchObject({
+      title: "LUMINE Shinjuku",
+      countryCode: "JP",
+    });
+
+    // 6. Desktop CameraControlDock includes the direct GPS Locate Me button
+    const dockSource = readFileSync(
+      path.join(process.cwd(), "src/features/map-viewport/CameraControlDock.tsx"),
+      "utf8",
+    );
+    expect(dockSource).toContain('data-testid="desktop-gps-locate-button"');
   });
 });

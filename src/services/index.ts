@@ -14,7 +14,11 @@ export type {
   GeocodingSearchOptions,
 } from "./geocoding/PhotonGeocodingClient.ts";
 export { WikipediaSummaryClient } from "./geocoding/WikipediaSummaryClient.ts";
-export type { WikipediaSummaryClientOptions } from "./geocoding/WikipediaSummaryClient.ts";
+export type {
+  WikipediaFetchOptions,
+  WikipediaLang,
+  WikipediaSummaryClientOptions,
+} from "./geocoding/WikipediaSummaryClient.ts";
 export {
   OverpassNearbyClient,
   OVERPASS_MAX_RESULTS,

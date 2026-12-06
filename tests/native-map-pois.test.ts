@@ -116,7 +116,7 @@ function createMemoryStorage(
 }
 
 describe("Native Map POIs (Layer 3 NativePoiLayerTool & MapEngineCoordinator)", () => {
-  it("mounts orbis-native-poi-labels and dots at minzoom 14.5 beneath user place pins with zh-Hant priority", () => {
+  it("mounts orbis-native-poi-labels and dots at minzoom 13.5 beneath user place pins with zh-Hant priority", () => {
     const harness = createFakePoiMap();
     const tool = new NativePoiLayerTool(harness.surface, {
       initialEnabled: true,
@@ -136,6 +136,7 @@ describe("Native Map POIs (Layer 3 NativePoiLayerTool & MapEngineCoordinator)", 
     expect(dotLayer).toBeDefined();
     expect(labelLayer?.["source"]).toBe("openmaptiles");
     expect(labelLayer?.["source-layer"]).toBe("poi");
+    expect(NATIVE_POI_MIN_ZOOM).toBe(13.5);
     expect(labelLayer?.["minzoom"]).toBe(NATIVE_POI_MIN_ZOOM);
     expect(dotLayer?.["minzoom"]).toBe(NATIVE_POI_MIN_ZOOM);
 

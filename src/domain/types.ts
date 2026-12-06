@@ -304,6 +304,10 @@ export type TranslationKey =
   | "search.recentTitle"
   | "search.clearHistory"
   | "search.removeHistoryItemAria"
+  | "search.scopeViewport"
+  | "search.scopeGlobal"
+  | "search.scopeViewportHint"
+  | "search.scopeGlobalHint"
   | "editor.autoFillingAddress"
   | "bookmarks.button"
   | "bookmarks.title"
@@ -693,6 +697,18 @@ export type TranslationKey =
   | "inspect.exploreNearby"
   | "inspect.expandPreviewTooltip"
   | "inspect.unknownBuilding"
+  | "inspect.streetView"
+  | "inspect.openingHours"
+  | "inspect.level"
+  | "inspect.cuisine"
+  | "inspect.wheelchair"
+  | "inspect.wheelchairYes"
+  | "inspect.wheelchairLimited"
+  | "inspect.wheelchairNo"
+  | "inspect.website"
+  | "inspect.coverAttribution"
+  | "inspect.nearbySavedTitle"
+  | "inspect.nearbySavedEmptyTip"
   | "nearby.button"
   | "nearby.title"
   | "nearby.subtitle"
@@ -1274,14 +1290,41 @@ export interface MapRenderedFeatureHint {
 export type InspectedLocationSource = "search" | "map_tap";
 
 /**
- * Best-effort public Wikipedia summary returned from zero-key Wikimedia REST v1 API.
+ * Best-effort public Wikipedia summary & Wikimedia Commons cover thumbnail
+ * returned from zero-key Wikimedia REST v1 API (`zh` / `en` / `ja` / `ko`).
  */
 export interface WikipediaSummaryData {
   readonly title: string;
   readonly extract: string;
   readonly pageUrl?: string;
   readonly thumbnailUrl?: string;
-  readonly lang: "zh" | "en";
+  readonly lang: "zh" | "en" | "ja" | "ko";
+}
+
+/**
+ * Best-effort OpenStreetMap venue metadata enriched on-demand via Overpass
+ * (zero API key, cached locally) for the Location Preview Card.
+ */
+export interface OsmVenueDetails {
+  readonly openingHours?: string;
+  readonly website?: string;
+  readonly phone?: string;
+  readonly level?: string;
+  readonly cuisine?: string;
+  readonly wheelchair?: "yes" | "limited" | "no";
+  readonly osmKey?: string;
+  readonly osmValue?: string;
+  readonly osmWikipediaTag?: string;
+  readonly brand?: string;
+}
+
+/**
+ * Nearby place from the user's own active workspace within walking/transit
+ * distance of the currently inspected location (computed 100% locally).
+ */
+export interface NearbySavedPlaceHint {
+  readonly place: PlaceFeature;
+  readonly distanceMeters: number;
 }
 
 /**
@@ -1304,7 +1347,9 @@ export interface InspectedLocationState {
   readonly bbox?: readonly [number, number, number, number];
   readonly isResolvingDetails: boolean;
   readonly isLoadingWiki: boolean;
+  readonly isLoadingOsmDetails?: boolean;
   readonly wikipedia: WikipediaSummaryData | null;
+  readonly osmDetails?: OsmVenueDetails | null;
   readonly distanceFromUserKm: number | null;
   readonly matchedFeatureHint?: MapRenderedFeatureHint;
 }
@@ -2121,6 +2166,7 @@ export interface WorldMapSnapshot {
   readonly selectedPlace: PlaceFeature | null;
   readonly inspectedLocation: InspectedLocationState | null;
   readonly matchedSavedPlaceForInspection: PlaceFeature | null;
+  readonly nearbySavedPlacesForInspection: readonly NearbySavedPlaceHint[];
   readonly transitLookup: TransitLookupState;
   readonly tripPlanner: TripPlannerState;
   readonly nearby: NearbyDiscoveryState;

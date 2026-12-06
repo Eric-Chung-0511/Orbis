@@ -28,6 +28,7 @@ import {
 } from "../src/map/index.ts";
 import {
   IndexedDbStorageAdapter,
+  OverpassNearbyClient,
   PhotonGeocodingClient,
   WikipediaSummaryClient,
   type IndexedDbKeyValueStore,
@@ -597,6 +598,16 @@ describe("Location Exploration: Ephemeral Pin, Adaptive FlyTo, Tap-to-Inspect & 
         "https://en.wikipedia.org/api/rest_v1/page/summary/Taipei_101",
       ),
     ).toContain("en.wikipedia.org/api/rest_v1/page/summary/");
+    expect(
+      validateWikipediaSummaryUrl(
+        "https://ja.wikipedia.org/api/rest_v1/page/summary/%E3%83%AB%E3%83%9F%E3%83%8D",
+      ),
+    ).toContain("ja.wikipedia.org/api/rest_v1/page/summary/");
+    expect(
+      validateWikipediaSummaryUrl(
+        "https://ko.wikipedia.org/api/rest_v1/page/summary/%EB%AA%85%EB%8F%99",
+      ),
+    ).toContain("ko.wikipedia.org/api/rest_v1/page/summary/");
 
     expect(() =>
       validateWikipediaSummaryUrl("https://evil.example.com/api/rest_v1/page/summary/X"),
@@ -625,5 +636,164 @@ describe("Location Exploration: Ephemeral Pin, Adaptive FlyTo, Tap-to-Inspect & 
     expect(handled).toBe(true);
     expect(res.statusCode).toBe(403);
     expect(body).toContain("FORBIDDEN_URL");
+  });
+
+  it("enriches inspected venues with Wikimedia cover photo, ja/ko/OSM-tag Wikipedia fallback, OSM opening hours/category upgrade, and nearby saved places", async () => {
+    // 1. WikipediaSummaryClient resolves OSM `ja:ルミネ` tag + Wikimedia Commons thumbnail + rejects non-Wikimedia thumbnail hosts
+    const wikiFetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("ja.wikipedia.org") && url.includes("%E3%83%AB%E3%83%9F%E3%83%8D")) {
+        return new Response(
+          JSON.stringify({
+            type: "standard",
+            title: "ルミネ",
+            extract: "株式会社ルミネは、東日本旅客鉄道グループの駅ビル・ショッピングセンター運営会社。",
+            thumbnail: {
+              source: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Lumine_Shinjuku.jpg/640px-Lumine_Shinjuku.jpg",
+            },
+            content_urls: {
+              desktop: { page: "https://ja.wikipedia.org/wiki/%E3%83%AB%E3%83%9F%E3%83%8D" },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ type: "https://mediawiki.org/wiki/HyperSwitch/errors/not_found" }), { status: 404 });
+    });
+
+    const wikiClient = new WikipediaSummaryClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      fetchImpl: wikiFetchMock as unknown as typeof fetch,
+    });
+    const wikiResult = await wikiClient.fetchSummary("LUMINE新宿", "zh-TW", {
+      countryCode: "JP",
+      osmWikipediaTag: "ja:ルミネ",
+    });
+    expect(wikiResult).not.toBeNull();
+    expect(wikiResult?.lang).toBe("ja");
+    expect(wikiResult?.thumbnailUrl).toContain("https://upload.wikimedia.org/");
+
+    // 2. OverpassNearbyClient.fetchVenueDetails parses opening hours, floor, website, wheelchair, and upgrades generic category
+    const overpassFetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          elements: [
+            {
+              type: "way",
+              id: 9001,
+              center: { lat: 35.68902, lon: 139.69955 },
+              tags: {
+                name: "LUMINE新宿",
+                shop: "department_store",
+                opening_hours: "Mo-Fr 11:00-21:00; Sa-Su 10:30-21:00",
+                website: "https://www.lumine.ne.jp/shinjuku/",
+                level: "B2-7F",
+                wheelchair: "yes",
+                wikipedia: "ja:ルミネ",
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const overpassClient = new OverpassNearbyClient({
+      appMode: "pwa",
+      isTauriRuntime: false,
+      persistentStorage: null,
+      fetchImpl: overpassFetchMock as unknown as typeof fetch,
+    });
+
+    const inspectCoordinator = new LocationInspectCoordinator({
+      appMode: "pwa",
+      wikipediaClient: wikiClient,
+      overpassClient,
+    });
+
+    const initial = inspectCoordinator.createFromSearchResult(
+      {
+        id: "lumine-shinjuku",
+        title: "LUMINE新宿",
+        subtitle: "新宿區, 東京都, 日本",
+        address: "LUMINE 1, Nishi-Shinjuku 1, 新宿區, 日本",
+        countryCode: "JP",
+        city: "新宿區",
+        lng: 139.69956,
+        lat: 35.68901,
+        featureType: "address",
+        provider: "photon",
+      },
+      null,
+    );
+
+    const details = await inspectCoordinator.fetchOsmVenueDetails(
+      initial.coordinates,
+      initial.title,
+    );
+    expect(details).toMatchObject({
+      openingHours: "Mo-Fr 11:00-21:00; Sa-Su 10:30-21:00",
+      website: "https://www.lumine.ne.jp/shinjuku/",
+      level: "B2-7F",
+      wheelchair: "yes",
+      osmKey: "shop",
+      osmValue: "department_store",
+      osmWikipediaTag: "ja:ルミネ",
+    });
+
+    const enriched = inspectCoordinator.mergeOsmVenueDetails(initial, details);
+    expect(enriched.osmDetails?.openingHours).toContain("11:00-21:00");
+    expect(enriched.categoryLabel["zh-TW"]).not.toBe("街道地址");
+
+    // 3. Local nearby saved places returns workspace places within 2.5 km sorted by distance
+    const nearbySaved = inspectCoordinator.findNearbySavedPlaces(
+      enriched,
+      [
+        {
+          type: "Feature",
+          id: "saved-far",
+          geometry: { type: "Point", coordinates: [139.7966, 35.7148] },
+          properties: {
+            id: "saved-far",
+            title: "淺草寺",
+            status: "wishlist",
+            category: "landmark",
+            countryCode: "JP",
+            city: "東京",
+            tags: [],
+            markdownNote: "",
+            images: [],
+            attributes: {},
+            metrics: {},
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+        },
+        {
+          type: "Feature",
+          id: "saved-near-1",
+          geometry: { type: "Point", coordinates: [139.7016, 35.6908] },
+          properties: {
+            id: "saved-near-1",
+            title: "新宿一蘭拉麵",
+            status: "wishlist",
+            category: "cafe",
+            countryCode: "JP",
+            city: "東京",
+            tags: [],
+            markdownNote: "",
+            images: [],
+            attributes: {},
+            metrics: {},
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+        },
+      ],
+      { maxRadiusMeters: 2_500, maxItems: 3 },
+    );
+    expect(nearbySaved).toHaveLength(1);
+    expect(nearbySaved[0]!.place.properties.title).toBe("新宿一蘭拉麵");
+    expect(nearbySaved[0]!.distanceMeters).toBeLessThan(400);
   });
 });

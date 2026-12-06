@@ -1,4 +1,6 @@
 import {
+  GeodesicGeometryTool,
+  analyzeGeocodingQuery,
   classifyGeocodingFeatureType,
   isEnglishSpeakingCountry,
   isTraditionalChineseCountry,
@@ -240,6 +242,7 @@ export class PhotonGeocodingClient {
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly hasCustomFetch: boolean;
+  private readonly geodesicTool = new GeodesicGeometryTool();
   private readonly tauriInvokeImpl?: <T>(
     cmd: string,
     args?: Record<string, unknown>,
@@ -280,6 +283,7 @@ export class PhotonGeocodingClient {
     locale: LocaleCode,
     limit = 6,
     biasCenter?: Coordinates,
+    countryCode?: string,
   ): string {
     const params = new URLSearchParams({
       q: query.trim(),
@@ -288,6 +292,9 @@ export class PhotonGeocodingClient {
       limit: String(Math.max(1, Math.min(10, limit))),
       "accept-language": locale === "zh-TW" ? "zh-TW,zh-Hant,zh,en" : "en",
     });
+    if (countryCode && /^[A-Za-z]{2}$/.test(countryCode.trim())) {
+      params.set("countrycodes", countryCode.trim().toLowerCase());
+    }
     if (isValidBiasCenter(biasCenter)) {
       const [lng, lat] = biasCenter;
       const west = Math.max(-180, lng - 1.5).toFixed(4);
@@ -341,37 +348,176 @@ export class PhotonGeocodingClient {
       return [];
     }
 
-    try {
-      const photonUrl = this.buildPhotonSearchUrl(
-        trimmed,
-        locale,
-        limit,
-        options.biasCenter,
-      );
-      const rawJson = await this.fetchJson(photonUrl);
-      const parsed = this.parsePhotonResponse(rawJson as PhotonResponseRaw);
-      if (parsed.length > 0) {
-        return parsed
-          .slice(0, limit)
-          .map((item) => this.localizeGeocodingResult(item, locale));
+    const plan = analyzeGeocodingQuery(trimmed);
+    const candidates =
+      plan.candidateQueries.length > 0 ? plan.candidateQueries : [trimmed];
+    // Explicit destination queries (e.g. "韓國首爾", "東京Lumine") override any
+    // stale viewport bias from a different country so Taipei never hijacks Seoul.
+    const effectiveBiasCenter = plan.targetBiasCenter ?? options.biasCenter;
+    const targetCountryCode = plan.targetCountryCode;
+    const fetchLimit = Math.min(10, Math.max(limit, limit + 2));
+
+    const collected: GeocodingResult[] = [];
+    let lastError: unknown = null;
+
+    // Try up to 2 normalized Photon candidates before falling back to Nominatim
+    const photonCandidates = candidates.slice(0, 2);
+    for (const candidateQuery of photonCandidates) {
+      try {
+        const photonUrl = this.buildPhotonSearchUrl(
+          candidateQuery,
+          locale,
+          fetchLimit,
+          effectiveBiasCenter,
+        );
+        const rawJson = await this.fetchJson(photonUrl);
+        const parsed = this.parsePhotonResponse(rawJson as PhotonResponseRaw);
+        if (parsed.length > 0) {
+          collected.push(...parsed);
+          if (
+            this.hasSatisfactorySearchHits(
+              collected,
+              targetCountryCode,
+              effectiveBiasCenter,
+            )
+          ) {
+            return this.finalizeSearchResults(
+              collected,
+              locale,
+              limit,
+              targetCountryCode,
+              effectiveBiasCenter,
+            );
+          }
+        }
+      } catch (photonError) {
+        lastError = photonError;
+        console.warn(
+          "[PhotonGeocodingClient] Photon search failed, falling back to Nominatim:",
+          photonError instanceof Error
+            ? photonError.message
+            : String(photonError),
+        );
+        break;
       }
-    } catch (photonError) {
-      console.warn(
-        "[PhotonGeocodingClient] Photon search failed, falling back to Nominatim:",
-        photonError instanceof Error ? photonError.message : String(photonError),
-      );
     }
 
-    const nominatimUrl = this.buildNominatimSearchUrl(
-      trimmed,
+    // Fallback to Nominatim when Photon fails, returns empty, or misses target country / local area
+    const nominatimQuery = candidates[0] ?? trimmed;
+    try {
+      const nominatimUrl = this.buildNominatimSearchUrl(
+        nominatimQuery,
+        locale,
+        fetchLimit,
+        effectiveBiasCenter,
+        targetCountryCode,
+      );
+      const rawFallback = await this.fetchJson(nominatimUrl);
+      const fallbackParsed = this.parseNominatimSearchResponse(rawFallback);
+      if (fallbackParsed.length > 0) {
+        collected.push(...fallbackParsed);
+      }
+    } catch (nominatimError) {
+      if (collected.length === 0) {
+        throw lastError ?? nominatimError;
+      }
+    }
+
+    if (collected.length === 0 && lastError) {
+      throw lastError;
+    }
+
+    return this.finalizeSearchResults(
+      collected,
       locale,
       limit,
-      options.biasCenter,
+      targetCountryCode,
+      effectiveBiasCenter,
     );
-    const rawFallback = await this.fetchJson(nominatimUrl);
-    return this.parseNominatimSearchResponse(rawFallback)
-      .slice(0, limit)
-      .map((item) => this.localizeGeocodingResult(item, locale));
+  }
+
+  private hasSatisfactorySearchHits(
+    results: readonly GeocodingResult[],
+    targetCountryCode?: string,
+    biasCenter?: Coordinates,
+  ): boolean {
+    if (results.length === 0) {
+      return false;
+    }
+    if (targetCountryCode) {
+      return results.some((item) => item.countryCode === targetCountryCode);
+    }
+    if (isValidBiasCenter(biasCenter)) {
+      return results.some(
+        (item) =>
+          this.geodesicTool.haversineDistanceKm(biasCenter, [
+            item.lng,
+            item.lat,
+          ]) <= 800,
+      );
+    }
+    return true;
+  }
+
+  private finalizeSearchResults(
+    rawResults: readonly GeocodingResult[],
+    locale: LocaleCode,
+    limit: number,
+    targetCountryCode?: string,
+    biasCenter?: Coordinates,
+  ): readonly GeocodingResult[] {
+    const localized = rawResults.map((item) =>
+      this.localizeGeocodingResult(item, locale),
+    );
+
+    // Deduplicate identical titles at nearly identical coordinates
+    const deduped: GeocodingResult[] = [];
+    for (const item of localized) {
+      const normTitle = item.title.trim().toLowerCase();
+      const duplicate = deduped.some(
+        (existing) =>
+          existing.title.trim().toLowerCase() === normTitle &&
+          Math.abs(existing.lng - item.lng) < 0.002 &&
+          Math.abs(existing.lat - item.lat) < 0.002,
+      );
+      if (!duplicate) {
+        deduped.push(item);
+      }
+    }
+
+    // If user explicitly named a country and we found results in that country,
+    // filter out unrelated wrong-country false positives (e.g. TW restaurant for "韓國首爾")
+    const countryFiltered =
+      targetCountryCode &&
+      deduped.some((item) => item.countryCode === targetCountryCode)
+        ? deduped.filter((item) => item.countryCode === targetCountryCode)
+        : deduped;
+
+    // Proximity tier ranking when searching inside an active viewport or target city
+    if (isValidBiasCenter(biasCenter)) {
+      const scored = countryFiltered.map((item, idx) => {
+        const distKm = this.geodesicTool.haversineDistanceKm(biasCenter, [
+          item.lng,
+          item.lat,
+        ]);
+        const tier =
+          distKm <= 25 ? 0 : distKm <= 150 ? 1 : distKm <= 800 ? 2 : 3;
+        return { item, idx, tier, distKm };
+      });
+      scored.sort((a, b) => {
+        if (a.tier !== b.tier) {
+          return a.tier - b.tier;
+        }
+        // Within local viewport tiers (<= 150km), prefer closer POIs first
+        if (a.tier <= 1 && Math.abs(a.distKm - b.distKm) > 0.3) {
+          return a.distKm - b.distKm;
+        }
+        return a.idx - b.idx;
+      });
+      return scored.slice(0, limit).map((entry) => entry.item);
+    }
+
+    return countryFiltered.slice(0, limit);
   }
 
   public async reverse(

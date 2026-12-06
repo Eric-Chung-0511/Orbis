@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
+  Accessibility,
   ArrowLeft,
   BookOpen,
   Building2,
   Calendar,
   Camera,
   Check,
+  Clock,
   Compass,
   Dices,
   ExternalLink,
+  Eye,
+  Globe,
   History,
+  Layers,
   Loader2,
   MapPin,
   Minus,
@@ -19,6 +24,7 @@ import {
   Sparkles,
   Star,
   Users,
+  Utensils,
   X,
 } from "lucide-react";
 import { UI_Z_INDEX } from "../../components/ui-layout.ts";
@@ -91,6 +97,7 @@ export function LocationPreviewCard({
   const {
     inspectedLocation,
     matchedSavedPlaceForInspection,
+    nearbySavedPlacesForInspection,
     availableCompanions,
     nearby,
     isReadOnly,
@@ -101,6 +108,7 @@ export function LocationPreviewCard({
 
   const [quickSaveOpen, setQuickSaveOpen] = useState(false);
   const [revisitFormOpen, setRevisitFormOpen] = useState(false);
+  const [coverImgFailed, setCoverImgFailed] = useState(false);
   const [title, setTitle] = useState("");
   const [status, setStatus] = useState<PlaceStatus>("wishlist");
   const [category, setCategory] = useState<PlaceCategory>("landmark");
@@ -133,6 +141,7 @@ export function LocationPreviewCard({
     setLocalError(null);
     setQuickSaveOpen(false);
     setRevisitFormOpen(false);
+    setCoverImgFailed(false);
   }, [inspectedLocation?.id, facade]);
 
   // Keep title synced if reverse geocoding resolves before the user starts editing
@@ -296,6 +305,27 @@ export function LocationPreviewCard({
             <Dices className="h-3 w-3 text-emerald-300" />
             <span>{translations["nearby.randomPickAgain"]}</span>
           </button>
+        </div>
+      )}
+
+      {/* Wikimedia Commons Real Landmark Cover Photo (CC-licensed, zero API key) */}
+      {inspectedLocation.wikipedia?.thumbnailUrl && !coverImgFailed && (
+        <div
+          data-testid="location-preview-cover-photo"
+          className="relative -mx-1 overflow-hidden rounded-xl border border-slate-700/70 bg-slate-950"
+        >
+          <img
+            src={inspectedLocation.wikipedia.thumbnailUrl}
+            alt={inspectedLocation.title}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setCoverImgFailed(true)}
+            className="h-36 w-full object-cover"
+          />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-transparent" />
+          <span className="absolute right-2 bottom-1.5 rounded-md bg-slate-950/75 px-1.5 py-0.5 text-[9px] font-medium text-slate-300 backdrop-blur-sm">
+            {translations["inspect.coverAttribution"]}
+          </span>
         </div>
       )}
 
@@ -676,8 +706,8 @@ export function LocationPreviewCard({
           </button>
         </div>
 
-        {/* Official External Navigation & Review Portals (Zero API Key) */}
-        <div className="grid grid-cols-2 gap-2">
+        {/* Official External Navigation, Reviews & Street View Portals (Zero API Key) */}
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
             data-testid="inspect-google-maps-button"
@@ -688,10 +718,10 @@ export function LocationPreviewCard({
                 inspectedLocation.title,
               );
             }}
-            className="mobile-touch-target inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/12 px-2.5 py-2 text-xs font-medium text-sky-100 transition hover:bg-sky-500/22 active:bg-sky-500/30"
+            className="mobile-touch-target inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-sky-400/35 bg-sky-500/12 px-2 py-2 text-[11px] font-medium text-sky-100 transition hover:bg-sky-500/22 active:bg-sky-500/30"
           >
-            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            <span className="whitespace-nowrap">
+            <ExternalLink className="h-3 w-3 shrink-0 text-sky-300" />
+            <span className="truncate">
               {translations["inspect.googleMapsReviews"]}
             </span>
           </button>
@@ -706,11 +736,28 @@ export function LocationPreviewCard({
                 inspectedLocation.title,
               );
             }}
-            className="mobile-touch-target inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-2.5 py-2 text-xs font-medium text-slate-100 transition hover:border-slate-500 hover:bg-slate-700/80 active:bg-slate-700"
+            className="mobile-touch-target inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 px-2 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-500 hover:bg-slate-700/80 active:bg-slate-700"
           >
-            <Navigation className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-            <span className="whitespace-nowrap">
+            <Navigation className="h-3 w-3 shrink-0 text-emerald-300" />
+            <span className="truncate">
               {translations["inspect.appleMapsNav"]}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="inspect-street-view-button"
+            onClick={() => {
+              void facade.openExternalPortal(
+                "google_street_view",
+                inspectedLocation.coordinates,
+              );
+            }}
+            className="mobile-touch-target inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/10 px-2 py-2 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/20 active:bg-amber-500/28"
+          >
+            <Eye className="h-3 w-3 shrink-0 text-amber-300" />
+            <span className="truncate">
+              {translations["inspect.streetView"]}
             </span>
           </button>
         </div>
@@ -1010,6 +1057,117 @@ export function LocationPreviewCard({
             </button>
           </div>
         </form>
+      )}
+
+      {/* Enriched OpenStreetMap Venue Metadata (Opening Hours, Floor, Cuisine, Website) */}
+      {inspectedLocation.osmDetails &&
+        (inspectedLocation.osmDetails.openingHours ||
+          inspectedLocation.osmDetails.level ||
+          inspectedLocation.osmDetails.cuisine ||
+          inspectedLocation.osmDetails.wheelchair ||
+          inspectedLocation.osmDetails.website) && (
+          <div
+            data-testid="location-preview-osm-details"
+            className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5 text-xs"
+          >
+            {inspectedLocation.osmDetails.openingHours && (
+              <div className="flex items-start gap-2 text-slate-200">
+                <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <div className="min-w-0 flex-1">
+                  <span className="text-[10px] text-slate-500">
+                    {translations["inspect.openingHours"]}
+                  </span>
+                  <p className="font-mono text-[11px] leading-snug text-slate-200">
+                    {inspectedLocation.osmDetails.openingHours}
+                  </p>
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              {inspectedLocation.osmDetails.level && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
+                  <Layers className="h-3 w-3 text-amber-300" />
+                  <span>
+                    {translations["inspect.level"]}: {inspectedLocation.osmDetails.level}
+                  </span>
+                </span>
+              )}
+              {inspectedLocation.osmDetails.cuisine && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
+                  <Utensils className="h-3 w-3 text-emerald-300" />
+                  <span>{inspectedLocation.osmDetails.cuisine}</span>
+                </span>
+              )}
+              {inspectedLocation.osmDetails.wheelchair && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
+                  <Accessibility className="h-3 w-3 text-sky-300" />
+                  <span>
+                    {inspectedLocation.osmDetails.wheelchair === "yes"
+                      ? translations["inspect.wheelchairYes"]
+                      : inspectedLocation.osmDetails.wheelchair === "limited"
+                        ? translations["inspect.wheelchairLimited"]
+                        : translations["inspect.wheelchairNo"]}
+                  </span>
+                </span>
+              )}
+            </div>
+            {inspectedLocation.osmDetails.website && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (inspectedLocation.osmDetails?.website) {
+                    void facade.openExternalUrl(
+                      inspectedLocation.osmDetails.website,
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 pt-0.5 text-[11px] font-medium text-sky-300 transition hover:text-sky-200"
+              >
+                <Globe className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{translations["inspect.website"]}</span>
+                <ExternalLink className="h-3 w-3 shrink-0" />
+              </button>
+            )}
+          </div>
+        )}
+
+      {/* Personal Pocket-List Connection: User's Saved Places Within 2.5 km */}
+      {nearbySavedPlacesForInspection.length > 0 ? (
+        <div
+          data-testid="location-preview-nearby-saved"
+          className="space-y-1.5 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-2.5 text-xs"
+        >
+          <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+            <Sparkles className="h-3 w-3" />
+            <span>{translations["inspect.nearbySavedTitle"]}</span>
+          </div>
+          <ul className="space-y-1">
+            {nearbySavedPlacesForInspection.map(({ place, distanceMeters }) => (
+              <li key={place.id}>
+                <button
+                  type="button"
+                  onClick={() => facade.selectPlace(place.id)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-900/75 px-2.5 py-1.5 text-left transition hover:border-emerald-400/45 hover:bg-slate-800/90"
+                >
+                  <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-slate-100">
+                    {place.properties.title}
+                  </span>
+                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                    {distanceMeters < 1000
+                      ? `${distanceMeters} m`
+                      : `${(distanceMeters / 1000).toFixed(1)} km`}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        !matchedSavedPlaceForInspection && (
+          <p className="rounded-lg border border-slate-800/70 bg-slate-950/40 px-2.5 py-1.5 text-[10px] text-slate-400">
+            {translations["inspect.nearbySavedEmptyTip"]}
+          </p>
+        )
       )}
 
       {/* Address & Coordinates Block */}

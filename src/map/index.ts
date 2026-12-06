@@ -59,6 +59,8 @@ export {
 } from "./NearbyRadarLayerRenderer.ts";
 export {
   MapLanguageLocalizer,
+  PLACE_BOROUGH_LAYER_ID,
+  PLACE_QUARTER_LAYER_ID,
   buildLocalizedMapTextFieldExpression,
 } from "./MapLanguageLocalizer.ts";
 export type {

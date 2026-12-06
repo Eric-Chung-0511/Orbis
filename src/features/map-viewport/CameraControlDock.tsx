@@ -173,6 +173,12 @@ export function CameraControlDock({
     <div
       className={`absolute right-4 bottom-8 ${UI_Z_INDEX.FLOATING_PANELS} flex flex-col items-end gap-1.5`}
     >
+      {gpsNotice && (
+        <div className="max-w-[16rem] rounded-xl border border-amber-400/45 bg-slate-950/95 px-2.5 py-1.5 text-[11px] text-amber-200 shadow-xl backdrop-blur-md">
+          {gpsNotice}
+        </div>
+      )}
+
       {/* One-click Pitch Selector: 0° Top / 45° 3D / 75° Low */}
       <div className="flex items-center gap-0.5 rounded-xl border border-slate-700/75 bg-slate-900/90 p-1 shadow-xl backdrop-blur-md">
         {PITCH_PRESETS.map(({ pitch, labelKey }) => {
@@ -195,8 +201,26 @@ export function CameraControlDock({
         })}
       </div>
 
-      {/* Compass Reset-to-North + Zoom +/- + Gesture Help (?) */}
+      {/* GPS Locate Me + Reset View + Compass Reset-to-North + Zoom +/- + Gesture Help (?) */}
       <div className="flex items-center gap-1 rounded-xl border border-slate-700/75 bg-slate-900/90 p-1 shadow-xl backdrop-blur-md">
+        <button
+          type="button"
+          disabled={isLocatingGps}
+          onClick={handleLocateMe}
+          data-testid="desktop-gps-locate-button"
+          title={translations["gps.locateAria"]}
+          aria-label={translations["gps.locateAria"]}
+          className="rounded-lg p-1.5 text-emerald-300 transition hover:bg-slate-800 hover:text-emerald-100 disabled:opacity-60"
+        >
+          {isLocatingGps ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <LocateFixed className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        <div className="h-4 w-px bg-slate-700/70" />
+
         <button
           type="button"
           onClick={() => facade.smartResetView()}

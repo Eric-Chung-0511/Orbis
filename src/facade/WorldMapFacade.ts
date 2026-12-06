@@ -774,6 +774,7 @@ export class WorldMapFacade {
       readonly debounced?: boolean;
       readonly limit?: number;
       readonly biasCenter?: Coordinates;
+      readonly scope?: "viewport" | "global";
     } = {},
   ): Promise<readonly GeocodingResult[]> {
     return this.outingExploration.searchGlobalPlaces(query, options);

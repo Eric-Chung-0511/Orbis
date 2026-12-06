@@ -168,8 +168,10 @@ export const SIMPLIFIED_TO_TRADITIONAL_PLACE_OVERRIDES: Readonly<
   Record<string, string>
 > = {
   // Countries (Non-English)
-  韩国: "南韓",
-  大韩民国: "南韓",
+  韩国: "韓國",
+  大韩民国: "韓國",
+  大韓民國: "韓國",
+  南韓: "韓國",
   朝鲜: "北韓",
   朝鲜民主主义人民共和国: "北韓",
   法国: "法國",
@@ -406,7 +408,8 @@ export const SIMPLIFIED_TO_TRADITIONAL_PLACE_OVERRIDES: Readonly<
 const SIMPLIFIED_PHRASE_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
   ["阿拉伯联合酋长国", "阿聯"],
   ["沙特阿拉伯", "沙烏地阿拉伯"],
-  ["大韩民国", "南韓"],
+  ["大韩民国", "韓國"],
+  ["大韓民國", "韓國"],
   ["朝鲜民主主义人民共和国", "北韓"],
   ["法兰西共和国", "法國"],
   ["德意志联邦共和国", "德國"],
@@ -435,7 +438,8 @@ const SIMPLIFIED_PHRASE_REPLACEMENTS: ReadonlyArray<readonly [string, string]> =
   ["新西兰", "紐西蘭"],
   ["卡塔尔", "卡達"],
   ["老挝", "寮國"],
-  ["韩国", "南韓"],
+  ["韩国", "韓國"],
+  ["南韓", "韓國"],
   ["首尔", "首爾"],
   ["乌冬面", "烏龍麵"],
   ["荞麦面", "蕎麥麵"],

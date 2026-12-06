@@ -53,6 +53,9 @@ export const APPROVED_FREE_DOMAINS = new Set<string>([
   "router.project-osrm.org", // Strictly /route/v1/(foot|bike|driving)/ for zero-key OSM street routing
   "zh.wikipedia.org", // Strictly /api/rest_v1/page/summary/ best-effort landmark summary
   "en.wikipedia.org", // Strictly /api/rest_v1/page/summary/ best-effort landmark summary
+  "ja.wikipedia.org", // Strictly /api/rest_v1/page/summary/ best-effort Japan landmark summary & photo
+  "ko.wikipedia.org", // Strictly /api/rest_v1/page/summary/ best-effort Korea landmark summary & photo
+  "upload.wikimedia.org", // Strictly CC-licensed Wikimedia Commons thumbnail images (img-src only)
   "news.google.com",
   "earthquake.usgs.gov",
   "www.submarinecablemap.com",

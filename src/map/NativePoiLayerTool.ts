@@ -28,7 +28,7 @@ import { WAYBACK_RASTER_LAYER_ID } from "./WaybackLayerTool.ts";
 export const NATIVE_POI_LABELS_LAYER_ID = "orbis-native-poi-labels";
 export const NATIVE_POI_DOTS_LAYER_ID = "orbis-native-poi-dots";
 export const NATIVE_POI_SOURCE_LAYER = "poi";
-export const NATIVE_POI_MIN_ZOOM = 14.5;
+export const NATIVE_POI_MIN_ZOOM = 13.5;
 
 const UNDERLAY_CUSTOM_LAYER_IDS = new Set<string>([
   BUILDINGS_3D_LAYER_ID,
@@ -395,7 +395,7 @@ export function buildNativePoiDotColorExpression(): unknown[] {
 /**
  * Layer 3 Specialized Map Tool:
  * Unlocks and styles native OpenMapTiles vector `poi` labels (`orbis-native-poi-labels`)
- * and subtle entrance micro-dots (`orbis-native-poi-dots`) at street zoom (>= 14.5),
+ * and subtle entrance micro-dots (`orbis-native-poi-dots`) starting at district/street zoom (>= 13.5),
  * using 100% built-in vector tile data with zero external API calls.
  * Always inserts strictly beneath Orbis user pins and supports Tap-to-Inspect.
  * Only MapEngineCoordinator may invoke this tool.
@@ -699,7 +699,9 @@ export class NativePoiLayerTool {
             ["linear"],
             ["zoom"],
             NATIVE_POI_MIN_ZOOM,
-            2.2,
+            1.8,
+            15,
+            2.5,
             16.5,
             3.2,
             18,
@@ -711,9 +713,11 @@ export class NativePoiLayerTool {
             ["linear"],
             ["zoom"],
             NATIVE_POI_MIN_ZOOM,
-            0.72,
-            15.5,
-            0.92,
+            0.58,
+            15,
+            0.86,
+            16,
+            0.94,
           ],
           "circle-stroke-color": "#090d16",
           "circle-stroke-width": 1.2,
@@ -744,16 +748,18 @@ export class NativePoiLayerTool {
             ["linear"],
             ["zoom"],
             NATIVE_POI_MIN_ZOOM,
-            10.5,
-            16,
-            11.5,
+            9.8,
+            15,
+            10.8,
+            16.5,
+            11.8,
             18,
             13,
           ],
           "text-anchor": "top",
           "text-offset": [0, 0.65],
           "text-max-width": 8.5,
-          "text-padding": 4,
+          "text-padding": 2,
           "symbol-sort-key": buildNativePoiSortKeyExpression(),
           "text-allow-overlap": false,
           "text-ignore-placement": false,
@@ -769,8 +775,10 @@ export class NativePoiLayerTool {
             ["linear"],
             ["zoom"],
             NATIVE_POI_MIN_ZOOM,
-            0.85,
-            15.5,
+            0.76,
+            15,
+            0.92,
+            16,
             0.98,
           ],
         },

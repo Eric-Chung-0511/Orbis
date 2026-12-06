@@ -977,14 +977,14 @@ describe("Nearby Discovery Radar (Overpass API) & Mobile Bottom Sheet Scroll Fix
     expect(pick2).not.toBeNull();
     expect(pick1!.id).not.toBe(pick2!.id);
 
-    // When zoomed too far out (< 14.5) and 0 vector POIs are loaded, error includes zoom-in guidance
+    // When zoomed too far out (< 13.5) and 0 vector POIs are loaded, error includes zoom-in guidance
     mockZoom = 11.5;
     mockVectorFeatures.length = 0;
     await facade.setNearbyIntent("cafe", { debounce: false });
     const zoomedOutSnap = facade.getSnapshot().nearby;
     expect(zoomedOutSnap.resultSource).toBeNull();
     expect(zoomedOutSnap.results).toEqual([]);
-    expect(zoomedOutSnap.errorMessage).toContain("14.5");
+    expect(zoomedOutSnap.errorMessage).toContain("13.5");
 
     // Offline device MUST NOT trigger vector fallback (keeps clear offline message)
     mockZoom = 16;

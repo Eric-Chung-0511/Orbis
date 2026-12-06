@@ -62,6 +62,11 @@ export {
 } from "./BackupMergeEngine.ts";
 
 export {
+  analyzeGeocodingQuery,
+  separateCjkAndLatinTokens,
+  type GeocodingQueryPlan,
+} from "./GeocodingQueryNormalizer.ts";
+export {
   ENGLISH_SPEAKING_COUNTRY_CODES,
   NON_ENGLISH_SAME_SPELL_NAMES_ZH_TW,
   SIMPLIFIED_TO_TRADITIONAL_PLACE_OVERRIDES,
@@ -344,6 +349,8 @@ export type {
   TransitStopItem,
   TransitLookupState,
   SavedNearbyPlaceItem,
+  NearbySavedPlaceHint,
+  OsmVenueDetails,
   TripPlannerState,
   TripOverlayRenderData,
   MapContextMenuState,

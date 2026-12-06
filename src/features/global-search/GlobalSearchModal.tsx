@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   Clock,
+  Crosshair,
+  Globe2,
   Loader2,
   MapPin,
   Navigation,
@@ -27,9 +29,15 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const searchSeqRef = useRef(0);
   const facade = useWorldMapFacade();
-  const { translations, isReadOnly, searchHistory } = useWorldMapSnapshot();
+  const { translations, isReadOnly, searchHistory, currentZoom } =
+    useWorldMapSnapshot();
+  const latestZoomRef = useRef(currentZoom);
+  latestZoomRef.current = currentZoom;
 
   const [query, setQuery] = useState("");
+  const [searchScope, setSearchScope] = useState<"viewport" | "global">(
+    currentZoom >= 5.5 ? "viewport" : "global",
+  );
   const [results, setResults] = useState<readonly GeocodingResult[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isSearching, setIsSearching] = useState(false);
@@ -41,6 +49,7 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
     }
     setActiveIndex(0);
     setSearchError(null);
+    setSearchScope(latestZoomRef.current >= 5.5 ? "viewport" : "global");
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -67,7 +76,11 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
     setSearchError(null);
 
     void facade
-      .searchGlobalPlaces(trimmed, { debounced: true, limit: 6 })
+      .searchGlobalPlaces(trimmed, {
+        debounced: true,
+        limit: 6,
+        scope: searchScope,
+      })
       .then((hits) => {
         if (seq !== searchSeqRef.current) {
           return;
@@ -84,7 +97,7 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
         setIsSearching(false);
         setSearchError(translations["search.offlineError"]);
       });
-  }, [query, isOpen, facade, translations]);
+  }, [query, searchScope, isOpen, facade, translations]);
 
   if (!isOpen || typeof document === "undefined") {
     return null;
@@ -184,6 +197,45 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
           >
             ESC
           </button>
+        </div>
+
+        {/* Search Scope Toggle Row (Near Current Map View vs Global) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/50 px-4 py-2">
+          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-0.5">
+            <button
+              type="button"
+              data-testid="search-scope-viewport-button"
+              aria-pressed={searchScope === "viewport"}
+              onClick={() => setSearchScope("viewport")}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                searchScope === "viewport"
+                  ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Crosshair className="h-3 w-3" />
+              <span>{translations["search.scopeViewport"]}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="search-scope-global-button"
+              aria-pressed={searchScope === "global"}
+              onClick={() => setSearchScope("global")}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                searchScope === "global"
+                  ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Globe2 className="h-3 w-3" />
+              <span>{translations["search.scopeGlobal"]}</span>
+            </button>
+          </div>
+          <span className="truncate text-[10px] text-slate-400">
+            {searchScope === "viewport"
+              ? translations["search.scopeViewportHint"]
+              : translations["search.scopeGlobalHint"]}
+          </span>
         </div>
 
         {/* Results Body */}
